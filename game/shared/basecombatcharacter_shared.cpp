@@ -82,7 +82,11 @@ bool CBaseCombatCharacter::Weapon_CanSwitchTo( CBaseCombatWeapon *pWeapon )
 			return false;
 	}
 
+#ifdef MAPBASE
+	if ( !pWeapon->HasAnyAmmo() && !GetAmmoCount( pWeapon->m_iPrimaryAmmoType ) && !pWeapon->HasSpawnFlags(SF_WEAPON_NO_AUTO_SWITCH_WHEN_EMPTY) )
+#else
 	if ( !pWeapon->HasAnyAmmo() && !GetAmmoCount( pWeapon->m_iPrimaryAmmoType ) )
+#endif
 		return false;
 
 	if ( !pWeapon->CanDeploy() )
@@ -207,6 +211,16 @@ void CBaseCombatCharacter::SetBloodColor( int nBloodColor )
 {
 	m_bloodColor = nBloodColor;
 }
+
+#if defined(MAPBASE) && defined(GAME_DLL)
+//-----------------------------------------------------------------------------
+// Purpose: Sets blood color
+//-----------------------------------------------------------------------------
+void CBaseCombatCharacter::InputSetBloodColor( inputdata_t &inputdata )
+{
+	SetBloodColor(inputdata.value.Int());
+}
+#endif
 
 //-----------------------------------------------------------------------------
 /**
@@ -600,7 +614,7 @@ bool CBaseCombatCharacter::IsLookingTowards( const Vector &target, float cosTole
 bool CBaseCombatCharacter::IsInFieldOfView( CBaseEntity *entity ) const
 {
 	CBasePlayer *pPlayer = ToBasePlayer( const_cast< CBaseCombatCharacter* >( this ) );
-	float flTolerance = pPlayer ? cos( (float)pPlayer->GetFOV() * 0.5f ) : BCC_DEFAULT_LOOK_TOWARDS_TOLERANCE;
+	float flTolerance = pPlayer ? cos( DEG2RAD( (float)pPlayer->GetFOV() * 0.5f ) ) : BCC_DEFAULT_LOOK_TOWARDS_TOLERANCE;
 
 	Vector vecForward;
 	Vector vecEyePosition = EyePosition();
@@ -635,7 +649,7 @@ bool CBaseCombatCharacter::IsInFieldOfView( const Vector &pos ) const
 	CBasePlayer *pPlayer = ToBasePlayer( const_cast< CBaseCombatCharacter* >( this ) );
 
 	if ( pPlayer )
-		return IsLookingTowards( pos, cos( (float)pPlayer->GetFOV() * 0.5f ) );
+		return IsLookingTowards( pos, cos( DEG2RAD( (float)pPlayer->GetFOV() * 0.5f ) ) );
 
 	return IsLookingTowards( pos );
 }

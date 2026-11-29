@@ -154,6 +154,8 @@ private:
 	bool m_bNonVRWindowed;
 	int m_nNonVRWidth;
 	int m_nNonVRHeight;
+	int m_nNonVRQueueMode;
+	int m_nNonVRVSync;
 #if defined( USE_SDL )
     int m_nNonVRSDLDisplayIndex;
 #endif

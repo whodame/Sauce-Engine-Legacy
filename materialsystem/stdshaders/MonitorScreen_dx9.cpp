@@ -55,11 +55,11 @@ BEGIN_VS_SHADER( MonitorScreen_DX9,
 		{
 			if( IS_FLAG_DEFINED( MATERIAL_VAR_MODEL ) )
 			{
-				return "VertexLitGeneric_DX6";
+				return "VertexLitGeneric";
 			}
 			else
 			{
-				return "LightmappedGeneric_DX6";
+				return "LightmappedGeneric";
 			}
 		}
 

@@ -1145,21 +1145,30 @@ void CEngineAPI::SetStartupInfo( StartupInfo_t &info )
 				g_pFileSystem->EnableWhitelistFileTracking( true, false, false );
 			}
 
-			m_bSupportsVR = modinfo->GetInt( "supportsvr" ) > 0 && CommandLine()->CheckParm( "-vr" );
+			m_bSupportsVR = ( modinfo->GetInt( "supportsvr" ) > 0 ) || ( CommandLine()->CheckParm( "-vr" ) != NULL );
 			if ( m_bSupportsVR )
 			{
 				// This also has to happen before CreateGameWindow to know where to put
 				// the window and how big to make it
-				if ( InitVR() )
+				if ( InitVR() && g_pSourceVR )
 				{
-					if ( Steam3Client().SteamUtils() )
+					bool bForceVR = ( CommandLine()->CheckParm( "-vr" ) != NULL ) ||
+						( Steam3Client().SteamUtils() && Steam3Client().SteamUtils()->IsSteamRunningInVR() );
+					if ( bForceVR && g_pSourceVR->IsHmdConnected() )
 					{
-						if ( Steam3Client().SteamUtils()->IsSteamRunningInVR() && g_pSourceVR->IsHmdConnected() )
+						int nForceVRAdapterIndex = g_pSourceVR->GetVRModeAdapter();
+						if ( nForceVRAdapterIndex >= 0 )
 						{
-							int nForceVRAdapterIndex = g_pSourceVR->GetVRModeAdapter();
 							materials->SetAdapter( nForceVRAdapterIndex, 0 );
+						}
 
-							g_pSourceVR->SetShouldForceVRMode();
+						g_pSourceVR->SetShouldForceVRMode();
+						// Start single-threaded when booting directly into VR so D3D9Ex->D3D11
+						// OpenVR submission never races or deadlocks with the queued render thread.
+						ConVarRef mat_queue_mode( "mat_queue_mode" );
+						if ( mat_queue_mode.IsValid() )
+						{
+							mat_queue_mode.SetValue( 0 );
 						}
 					}
 				}

@@ -131,7 +131,7 @@ static ConVar mat_monitorgamma_tv_enabled( "mat_monitorgamma_tv_enabled", "0", F
 				  
 ConVar r_drawbrushmodels( "r_drawbrushmodels", "1", FCVAR_CHEAT, "Render brush models. 0=Off, 1=Normal, 2=Wireframe" );
 
-ConVar r_shadowrendertotexture( "r_shadowrendertotexture", "0" );
+ConVar r_shadowrendertotexture( "r_shadowrendertotexture", "1", FCVAR_ARCHIVE );
 ConVar r_flashlightdepthtexture( "r_flashlightdepthtexture", "1" );
 #ifndef _X360
 ConVar r_waterforceexpensive( "r_waterforceexpensive", "0", FCVAR_ARCHIVE );

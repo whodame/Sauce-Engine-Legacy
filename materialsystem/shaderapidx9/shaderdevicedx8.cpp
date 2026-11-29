@@ -403,42 +403,16 @@ void CShaderDeviceMgrDx8::CheckVendorDependentShadowMappingSupport( HardwareCaps
 
 	if ( IsPC() || !IsX360() )
 	{
-		bool bToolsMode = IsWindows() && ( CommandLine()->CheckParm( "-tools" ) != NULL );
-		bool bFound16Bit = false;
-
-		if ( ( pCaps->m_VendorID == VENDORID_NVIDIA ) && ( pCaps->m_SupportsShaderModel_3_0  ) )	// ps_3_0 parts from nVidia
+		// Test for zero-cost NULL render target support (supported on NVIDIA, AMD, Intel)
+		if ( m_pD3D->CheckDeviceFormat( nAdapter, DX8_DEVTYPE, D3DFMT_X8R8G8B8, D3DUSAGE_RENDERTARGET, D3DRTYPE_TEXTURE, NVFMT_NULL ) == S_OK )
 		{
-			// First, test for null texture support
-			if ( m_pD3D->CheckDeviceFormat( nAdapter, DX8_DEVTYPE, D3DFMT_X8R8G8B8, D3DUSAGE_RENDERTARGET, D3DRTYPE_TEXTURE, NVFMT_NULL ) == S_OK )
-			{
-				pCaps->m_NullTextureFormat = IMAGE_FORMAT_NV_NULL;
-			}
+			pCaps->m_NullTextureFormat = IMAGE_FORMAT_NV_NULL;
+		}
 
-			//
-			// NVIDIA has two no-PCF formats (these are not filtering modes, but surface formats
-			//   NVFMT_RAWZ is supported by NV4x (not supported here yet...requires a dp3 to reconstruct in shader code, which doesn't seem to work)
-			//   NVFMT_INTZ is supported on newer chips as of G8x (just read like ATI non-fetch4 mode)
-			//
-/*
-			if ( m_pD3D->CheckDeviceFormat( nAdapter, DX8_DEVTYPE, D3DFMT_X8R8G8B8, D3DUSAGE_RENDERTARGET, D3DRTYPE_TEXTURE, NVFMT_INTZ ) == S_OK )
-			{
-				pCaps->m_ShadowDepthTextureFormat = IMAGE_FORMAT_NV_INTZ;
-				pCaps->m_bSupportsFetch4 = false;
-				pCaps->m_bSupportsShadowDepthTextures = true;
-				return;
-			}
-*/
-			if ( m_pD3D->CheckDeviceFormat( nAdapter, DX8_DEVTYPE, D3DFMT_X8R8G8B8, D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_TEXTURE, D3DFMT_D16 ) == S_OK )
-			{
-				pCaps->m_ShadowDepthTextureFormat = IMAGE_FORMAT_NV_DST16;
-				pCaps->m_bSupportsFetch4 = false;
-				pCaps->m_bSupportsShadowDepthTextures = true;
-				bFound16Bit = true;
-
-				if ( !bToolsMode )	// Tools will continue on and try for 24 bit...
-					return;
-			}
-			
+		if ( pCaps->m_SupportsShaderModel_3_0 )
+		{
+			// Modern D3D9 drivers (NVIDIA, AMD, Intel, DXVK) all support 24-bit D3DFMT_D24S8 hardware PCF.
+			// Prefer 24-bit D24S8 over 16-bit D16 for 256x higher shadow depth precision and zero Peter-panning.
 			if ( m_pD3D->CheckDeviceFormat( nAdapter, DX8_DEVTYPE, D3DFMT_X8R8G8B8, D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_TEXTURE, D3DFMT_D24S8 ) == S_OK )
 			{
 				pCaps->m_ShadowDepthTextureFormat = IMAGE_FORMAT_NV_DST24;
@@ -447,37 +421,33 @@ void CShaderDeviceMgrDx8::CheckVendorDependentShadowMappingSupport( HardwareCaps
 				return;
 			}
 
-			if ( bFound16Bit )		// Found 16 bit but not 24
+			if ( m_pD3D->CheckDeviceFormat( nAdapter, DX8_DEVTYPE, D3DFMT_X8R8G8B8, D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_TEXTURE, D3DFMT_D16 ) == S_OK )
+			{
+				pCaps->m_ShadowDepthTextureFormat = IMAGE_FORMAT_NV_DST16;
+				pCaps->m_bSupportsFetch4 = false;
+				pCaps->m_bSupportsShadowDepthTextures = true;
 				return;
+			}
 		}
-		else if ( ( pCaps->m_VendorID == VENDORID_ATI ) && pCaps->m_SupportsPixelShaders_2_b )		// ps_2_b parts from ATI
+
+		// Legacy ATI SM2b fallback if standard hardware PCF formats were unavailable
+		if ( ( pCaps->m_VendorID == VENDORID_ATI ) && pCaps->m_SupportsPixelShaders_2_b )
 		{
-			// Initially, check for Fetch4 (tied to ATIFMT_D24S8 support)
 			pCaps->m_bSupportsFetch4 = false;
 			if ( m_pD3D->CheckDeviceFormat( nAdapter, DX8_DEVTYPE, D3DFMT_X8R8G8B8, D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_TEXTURE, ATIFMT_D24S8 ) == S_OK )
 			{
 				pCaps->m_bSupportsFetch4 = true;
-			}
-
-			if ( m_pD3D->CheckDeviceFormat( nAdapter, DX8_DEVTYPE, D3DFMT_X8R8G8B8, D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_TEXTURE, ATIFMT_D16 ) == S_OK )	// Prefer 16-bit
-			{
-				pCaps->m_ShadowDepthTextureFormat = IMAGE_FORMAT_ATI_DST16;
-				pCaps->m_bSupportsShadowDepthTextures = true;
-				bFound16Bit = true;
-
-				if ( !bToolsMode )	// Tools will continue on and try for 24 bit...
-					return;
-			}
-			
-			if ( m_pD3D->CheckDeviceFormat( nAdapter, DX8_DEVTYPE, D3DFMT_X8R8G8B8, D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_TEXTURE, ATIFMT_D24S8 ) == S_OK )
-			{
 				pCaps->m_ShadowDepthTextureFormat = IMAGE_FORMAT_ATI_DST24;
 				pCaps->m_bSupportsShadowDepthTextures = true;
 				return;
 			}
 
-			if ( bFound16Bit )		// Found 16 bit but not 24
+			if ( m_pD3D->CheckDeviceFormat( nAdapter, DX8_DEVTYPE, D3DFMT_X8R8G8B8, D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_TEXTURE, ATIFMT_D16 ) == S_OK )
+			{
+				pCaps->m_ShadowDepthTextureFormat = IMAGE_FORMAT_ATI_DST16;
+				pCaps->m_bSupportsShadowDepthTextures = true;
 				return;
+			}
 		}
 	}
 
@@ -566,11 +536,11 @@ void CShaderDeviceMgrDx8::CheckVendorDependentAlphaToCoverage( HardwareCaps_t *p
 }
 
 ConVar mat_hdr_level( "mat_hdr_level", "2", FCVAR_ARCHIVE );
-ConVar mat_slopescaledepthbias_shadowmap( "mat_slopescaledepthbias_shadowmap", "16", FCVAR_CHEAT );
+ConVar mat_slopescaledepthbias_shadowmap( "mat_slopescaledepthbias_shadowmap", "2.0", FCVAR_CHEAT );
 #ifdef DX_TO_GL_ABSTRACTION
 ConVar mat_depthbias_shadowmap(	"mat_depthbias_shadowmap", "40", FCVAR_CHEAT );
 #else
-ConVar mat_depthbias_shadowmap(	"mat_depthbias_shadowmap", "0.0005", FCVAR_CHEAT  );
+ConVar mat_depthbias_shadowmap(	"mat_depthbias_shadowmap", "0.00001", FCVAR_CHEAT  );
 #endif
 
 // For testing Fast Clip
@@ -674,8 +644,9 @@ bool CShaderDeviceMgrDx8::ComputeCapsFromD3D( HardwareCaps_t *pCaps, int nAdapte
 		pCaps->m_SupportsShaderModel_3_0 = false;
 	}
 
-	// Slam 3.0 shaders off for Intel
-	if ( pCaps->m_VendorID == VENDORID_INTEL )
+	// Slam 3.0 shaders off only for legacy Intel GPUs without real SM3.0 instruction slots
+	if ( pCaps->m_VendorID == VENDORID_INTEL &&
+		( caps.MaxPixelShader30InstructionSlots < 512 || caps.MaxVertexShader30InstructionSlots < 512 ) )
 	{
 		pCaps->m_SupportsShaderModel_3_0 = false;
 	}
@@ -801,7 +772,12 @@ bool CShaderDeviceMgrDx8::ComputeCapsFromD3D( HardwareCaps_t *pCaps, int nAdapte
 
 	if ( pCaps->m_SupportsPixelShaders )
 	{
-		if ( pCaps->m_SupportsPixelShaders_2_0 )
+		if ( pCaps->m_SupportsShaderModel_3_0 )
+		{
+			// D3D9 Shader Model 3.0 guarantees 224 float4 pixel shader constant registers (c0..c223)
+			pCaps->m_NumPixelShaderConstants = 224;
+		}
+		else if ( pCaps->m_SupportsPixelShaders_2_0 )
 		{
 			pCaps->m_NumPixelShaderConstants = 32;
 		}
@@ -1405,6 +1381,11 @@ CreateInterfaceFn CShaderDeviceMgrDx8::SetMode( void *hWnd, int nAdapter, const 
 	{
 		nDXLevel = m_Adapters[nAdapter].m_ActualCaps.m_nMaxDXSupportLevel;
 	}
+	// Only stdshader_dx9 is shipped; never drop below DX90 on DX9-capable hardware
+	if ( nDXLevel < 90 && m_Adapters[nAdapter].m_ActualCaps.m_nMaxDXSupportLevel >= 90 )
+	{
+		nDXLevel = 90;
+	}
 	nDXLevel = GetClosestActualDXLevel( nDXLevel );
 
 	if ( nDXLevel >= 100 )
@@ -1634,7 +1615,10 @@ void CShaderDeviceDx8::SetPresentParameters( void* hWnd, int nAdapter, const Sha
 	ZeroMemory( &m_PresentParameters, sizeof(m_PresentParameters) );
 
 	m_PresentParameters.Windowed = info.m_bWindowed;
-	m_PresentParameters.SwapEffect = info.m_bUsingMultipleWindows ? D3DSWAPEFFECT_COPY : D3DSWAPEFFECT_DISCARD;
+	// Direct3D 9 / D3D9Ex requires D3DSWAPEFFECT_COPY whenever Present() passes non-NULL
+	// pSourceRect/pDestRect (which CShaderDeviceDx8::Present does whenever m_IsResizing or
+	// m_ViewHWnd != m_hWnd, e.g. Hammer 2D/3D viewports and VguiMatSysApp).
+	m_PresentParameters.SwapEffect = ( info.m_bUsingMultipleWindows || info.m_bResizing ) ? D3DSWAPEFFECT_COPY : D3DSWAPEFFECT_DISCARD;
 
 	// for 360, we want to create it ourselves for hierarchical z support
 	m_PresentParameters.EnableAutoDepthStencil = IsX360() ? FALSE : TRUE; 
@@ -3420,12 +3404,23 @@ void CShaderDeviceDx8::Present()
 			g_pShaderAPI->GetViewports( &viewport, 1 );
 
 			RECT srcRect;
-			srcRect.left = viewport.m_nTopLeftX;
-			srcRect.right = viewport.m_nTopLeftX + viewport.m_nWidth;
-			srcRect.top = viewport.m_nTopLeftY;
-			srcRect.bottom = viewport.m_nTopLeftY + viewport.m_nHeight;
+			srcRect.left = clamp( viewport.m_nTopLeftX, 0, (int)m_PresentParameters.BackBufferWidth );
+			srcRect.right = clamp( viewport.m_nTopLeftX + viewport.m_nWidth, 0, (int)m_PresentParameters.BackBufferWidth );
+			srcRect.top = clamp( viewport.m_nTopLeftY, 0, (int)m_PresentParameters.BackBufferHeight );
+			srcRect.bottom = clamp( viewport.m_nTopLeftY + viewport.m_nHeight, 0, (int)m_PresentParameters.BackBufferHeight );
 
-			hr = Dx9Device()->Present( &srcRect, &destRect, (VD3DHWND)m_ViewHWnd, 0 );
+			if ( srcRect.right > srcRect.left && srcRect.bottom > srcRect.top &&
+				 destRect.right > destRect.left && destRect.bottom > destRect.top )
+			{
+				if ( m_PresentParameters.SwapEffect == D3DSWAPEFFECT_COPY )
+				{
+					hr = Dx9Device()->Present( &srcRect, &destRect, (VD3DHWND)m_ViewHWnd, 0 );
+				}
+				else
+				{
+					hr = Dx9Device()->Present( NULL, NULL, (VD3DHWND)m_ViewHWnd, 0 );
+				}
+			}
 		}
 		else
 		{

@@ -43,6 +43,7 @@ extern bool g_shaderConfigDumpEnable;
 
 // Helper method
 bool IsUsingGraphics();
+int ShaderLib_GetVCSDynamicCombos( const char *pShaderName, bool bVertexShader, int nDefaultDynamicCombos );
 
 #define SOFTWARE_VERTEX_SHADER(name)			\
 	static void SoftwareVertexShader_ ## name( CMeshBuilder &meshBuilder, IMaterialVar **params, IShaderDynamicAPI* pShaderAPI )

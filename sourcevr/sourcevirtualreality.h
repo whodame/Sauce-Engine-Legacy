@@ -84,6 +84,7 @@ public:
 	virtual void Deactivate() OVERRIDE;
 	virtual bool ShouldForceVRMode( ) OVERRIDE;
 	virtual void SetShouldForceVRMode( ) OVERRIDE;
+	virtual bool GetControllerInput( VRControllerInput_t *pOut ) OVERRIDE;
 
 	void RefreshDistortionTexture();
 	void AcquireNewZeroPose();
@@ -126,8 +127,10 @@ private:
 	vr::IVRSystem				*m_pHmd;
 	vr::IVRExtendedDisplay *m_pExtDisplay;
 	vr::IVRChaperone *m_pChap;
+	vr::VROverlayHandle_t m_GuiOverlay;
 
 	bool	  m_bHaveValidPose;
+	bool	  m_bPosesFetchedThisFrame;
 	VMatrix   m_ZeroFromHeadPose;
 
 };

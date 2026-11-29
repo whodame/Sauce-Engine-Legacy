@@ -38,6 +38,7 @@ struct LightState_t
 	bool m_bAmbientLight;
 	bool m_bStaticLightTexel;
 	bool m_bStaticLightVertex;
+	bool m_bStaticLightVertex3; // 3-basis directional static prop vertex lighting (CS:GO 12-byte .vhv)
 	inline int HasDynamicLight() { return (m_bAmbientLight || (m_nNumLights > 0)) ? 1 : 0; }
 };
 
@@ -337,6 +338,8 @@ public:
 	virtual void SetPSNearAndFarZ( int pshReg ) = 0;
 
 	virtual void SetDepthFeatheringPixelShaderConstant( int iConstant, float fDepthBlendScale ) = 0;
+
+	virtual int GetPixelFogCombo1( bool bSupportsRadial ) = 0;
 };
 // end class IShaderDynamicAPI
 

@@ -46,7 +46,7 @@ private:
 public:
 	void SetPIXELFOGTYPE( int i )
 	{
-		Assert( i >= 0 && i <= 1 );
+		Assert( i >= 0 && i <= 2 );
 		m_nPIXELFOGTYPE = i;
 #ifdef _DEBUG
 		m_bPIXELFOGTYPE = true;
@@ -79,6 +79,14 @@ public:
 		bool bAllDynamicVarsDefined = m_bWRITE_DEPTH_TO_DESTALPHA && m_bPIXELFOGTYPE;
 		Assert( bAllDynamicVarsDefined );
 #endif // _DEBUG
+		static int s_nDyn = 0;
+		if ( !s_nDyn ) s_nDyn = ShaderLib_GetVCSDynamicCombos( "eyes_ps20b", false, 6 );
+		int nDyn = s_nDyn ? s_nDyn : 6;
+		if ( nDyn <= 4 )
+		{
+			int nFog = ( m_nPIXELFOGTYPE == 2 ) ? 0 : m_nPIXELFOGTYPE;
+			return ( 1 * m_nWRITE_DEPTH_TO_DESTALPHA ) + ( 2 * nFog ) + 0;
+		}
 		return ( 1 * m_nWRITE_DEPTH_TO_DESTALPHA ) + ( 2 * m_nPIXELFOGTYPE ) + 0;
 	}
 };

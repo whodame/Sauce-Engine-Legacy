@@ -191,8 +191,8 @@ private:
 	{
 		OverlayFragmentHandle_t m_hFirstFragment;
 		unsigned short m_nNextRenderQueue;	// Index of next queue that has stuff to render
-		unsigned short m_nVertexCount;
-		unsigned short m_nIndexCount;
+		int m_nVertexCount;
+		int m_nIndexCount;
 	};
 
 	struct RenderQueueHead_t
@@ -597,6 +597,7 @@ void COverlayMgr::RenderOverlays( int nSortGroup )
 	int iCurrentRenderOrder = 0;
 	int iHighestRenderOrder = 0;
 	bool bLightmappedMaterial = false;
+	bool bNeedsTangentSpace = false;
 	int nMaxIndices = pRenderContext->GetMaxIndicesToRender();
 	while ( iCurrentRenderOrder <= iHighestRenderOrder )
 	{
@@ -685,12 +686,39 @@ void COverlayMgr::RenderOverlays( int nSortGroup )
 							pRenderContext->BindLightmapPage( renderQueueHead.m_nLightmapPage );
 							bLightmappedMaterial = renderQueueHead.m_pMaterial->GetPropertyFlag( MATERIAL_PROPERTY_NEEDS_LIGHTMAP ) ||
 								renderQueueHead.m_pMaterial->GetPropertyFlag( MATERIAL_PROPERTY_NEEDS_BUMPED_LIGHTMAPS );
+							bNeedsTangentSpace = ( renderQueueHead.m_pMaterial->GetVertexFormat() & VERTEX_TANGENT_SPACE ) != 0;
 							bBoundMaterial = true;
+						}
+						else if ( bWireframeFragments )
+						{
+							bNeedsTangentSpace = false;
 						}
 						// Create the mesh/mesh builder.
 						pMesh = pRenderContext->GetDynamicMesh();
 						meshBuilder.Begin( pMesh, MATERIAL_TRIANGLES, MIN( renderQueue.m_nVertexCount, nMaxVertices ), 
 							MIN( renderQueue.m_nIndexCount, nMaxIndices ) );
+					}
+
+					// Provide valid tangent space for bumpmapped info_overlay decals (e.g. CS:GO HR plaster/grime overlays)
+					// so TangentS/TangentT never read uninitialized ring-buffer garbage.
+					Vector vecTangentS( 1.0f, 0.0f, 0.0f );
+					Vector vecTangentT( 0.0f, 1.0f, 0.0f );
+					if ( bNeedsTangentSpace )
+					{
+						if ( pOverlay->m_vecBasis[0].LengthSqr() > 1e-6f && pOverlay->m_vecBasis[1].LengthSqr() > 1e-6f )
+						{
+							vecTangentS = pOverlay->m_vecBasis[0];
+							vecTangentT = pOverlay->m_vecBasis[1];
+							VectorNormalize( vecTangentS );
+							VectorNormalize( vecTangentT );
+						}
+						else
+						{
+							Vector tVect;
+							bool bNegate = TangentSpaceSurfaceSetup( pFragment->m_SurfId, tVect );
+							Vector vecSurfNormal = ( nVertCount > 0 ) ? pVert->normal : pOverlay->m_vecBasis[2];
+							TangentSpaceComputeBasis( vecTangentS, vecTangentT, vecSurfNormal, tVect, bNegate );
+						}
 					}
 
 					if ( bLightmappedMaterial )
@@ -704,7 +732,12 @@ void COverlayMgr::RenderOverlays( int nSortGroup )
 							meshBuilder.Color4ub( 255, 255, 255, nAlpha );
 							meshBuilder.TexCoord2fv( 0, pVert->texCoord[0].Base() );
 							meshBuilder.TexCoord2fv( 1, pVert->lightCoord );
-							meshBuilder.TexCoord1f( 2, flOffset );
+							meshBuilder.TexCoord2f( 2, flOffset, 0.0f );
+							if ( bNeedsTangentSpace )
+							{
+								meshBuilder.TangentS3fv( vecTangentS.Base() );
+								meshBuilder.TangentT3fv( vecTangentT.Base() );
+							}
 							meshBuilder.AdvanceVertex();
 						}
 					}
@@ -719,6 +752,11 @@ void COverlayMgr::RenderOverlays( int nSortGroup )
 							meshBuilder.TexCoord2fv( 0, pVert->texCoord[0].Base() );
 							meshBuilder.TexCoord2fv( 1, pVert->lightCoord );
 							meshBuilder.TexCoord2fv( 2, pVert->texCoord[1].Base() );
+							if ( bNeedsTangentSpace )
+							{
+								meshBuilder.TangentS3fv( vecTangentS.Base() );
+								meshBuilder.TangentT3fv( vecTangentT.Base() );
+							}
 							meshBuilder.AdvanceVertex();
 						}
 					}
@@ -1090,18 +1128,54 @@ void COverlayMgr::ReSortMaterials( void )
 				const MaterialSystem_SortInfo_t &sortInfo = materialSortInfoArray[MSurf_MaterialSortID( pFrag->m_SurfId )];
 				pFrag->m_nMaterialSortID = GetMaterialSortID( pTexInfo->material, sortInfo.lightmapPageID );
 				
-				// Get surface context.
-				SurfaceCtx_t ctx;
-				SurfSetupSurfaceContext( ctx, pFrag->m_SurfId );	
-
-				int nVertCount = pFrag->m_aPrimVerts.Count();
-				for ( int iVert = 0; iVert < nVertCount; ++iVert )
+				if ( SurfaceHasDispInfo( pFrag->m_SurfId ) )
 				{
-					// Lightmap coordinates.
-					Vector2D uv;
-					SurfComputeLightmapCoordinate( ctx, pFrag->m_SurfId, pFrag->m_aPrimVerts[iVert].pos, uv );
-					pFrag->m_aPrimVerts[iVert].lightCoord[0] = uv.x;
-					pFrag->m_aPrimVerts[iVert].lightCoord[1] = uv.y;
+					CDispInfo *pDisp = static_cast< CDispInfo * >( MSurf_DispInfo( pFrag->m_SurfId ) );
+					if ( pDisp && pDisp->m_Verts.Count() > 0 )
+					{
+						int nInterval = pDisp->GetSideLength();
+						Vector2D lightCoords[4];
+						lightCoords[0] = pDisp->m_Verts[0].m_LMCoords;
+						lightCoords[1] = pDisp->m_Verts[nInterval - 1].m_LMCoords;
+						lightCoords[2] = pDisp->m_Verts[( nInterval * nInterval ) - 1].m_LMCoords;
+						lightCoords[3] = pDisp->m_Verts[nInterval * ( nInterval - 1 )].m_LMCoords;
+
+						int nVertCount = pFrag->m_aPrimVerts.Count();
+						for ( int iVert = 0; iVert < nVertCount; ++iVert )
+						{
+							Vector2D vecUV;
+							PointInQuadToBarycentric(
+								pDisp->m_BaseSurfacePositions[0],
+								pDisp->m_BaseSurfacePositions[1],
+								pDisp->m_BaseSurfacePositions[2],
+								pDisp->m_BaseSurfacePositions[3],
+								pFrag->m_aPrimVerts[iVert].pos,
+								vecUV );
+							vecUV.x = clamp( vecUV.x, 0.0f, 1.0f );
+							vecUV.y = clamp( vecUV.y, 0.0f, 1.0f );
+
+							Vector2D uv;
+							TexCoordInQuadFromBarycentric( lightCoords[0], lightCoords[1], lightCoords[2], lightCoords[3], vecUV, uv );
+							pFrag->m_aPrimVerts[iVert].lightCoord[0] = uv.x;
+							pFrag->m_aPrimVerts[iVert].lightCoord[1] = uv.y;
+						}
+					}
+				}
+				else
+				{
+					// Get surface context.
+					SurfaceCtx_t ctx;
+					SurfSetupSurfaceContext( ctx, pFrag->m_SurfId );	
+
+					int nVertCount = pFrag->m_aPrimVerts.Count();
+					for ( int iVert = 0; iVert < nVertCount; ++iVert )
+					{
+						// Lightmap coordinates.
+						Vector2D uv;
+						SurfComputeLightmapCoordinate( ctx, pFrag->m_SurfId, pFrag->m_aPrimVerts[iVert].pos, uv );
+						pFrag->m_aPrimVerts[iVert].lightCoord[0] = uv.x;
+						pFrag->m_aPrimVerts[iVert].lightCoord[1] = uv.y;
+					}
 				}
 			}
 			hFrag = m_OverlayFragments.Next( hFrag );

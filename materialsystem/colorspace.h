@@ -266,6 +266,10 @@ namespace ColorSpace
 				correctionScale[2] = linearUnbumped[2] / bumpAverage[2];
 			}
 		}
+		// Prevent shadowed border luxels with tiny bumpAverage from exploding into bright HDR edge stripes.
+		correctionScale[0] = clamp( correctionScale[0], 0.0f, 3.0f );
+		correctionScale[1] = clamp( correctionScale[1], 0.0f, 3.0f );
+		correctionScale[2] = clamp( correctionScale[2], 0.0f, 3.0f );
 		linearBump1 *= correctionScale;
 		linearBump2 *= correctionScale;
 		linearBump3 *= correctionScale;

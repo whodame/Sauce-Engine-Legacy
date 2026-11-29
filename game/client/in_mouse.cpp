@@ -104,6 +104,82 @@ static ConVar m_mouseaccel2( "m_mouseaccel2", "0", FCVAR_ARCHIVE, "Windows mouse
 
 static ConVar m_rawinput( "m_rawinput", "0", FCVAR_ARCHIVE, "Use Raw Input for mouse input.");
 
+#if defined( WIN32 ) && !defined( _X360 )
+static ConVar m_rawinput_clipcursor( "m_rawinput_clipcursor", "1", FCVAR_ARCHIVE,
+	"While the mouse is captured with m_rawinput 1, pin the cursor to the window center. Avoids stutter with high polling rate mice (4000-8000 Hz)." );
+
+static bool		s_bCursorClipped = false;
+static RECT		s_rcPrevCursorClip;
+static double	s_flCursorClipTime = 0.0;
+
+static void ReleaseCursorClip()
+{
+	if ( !s_bCursorClipped )
+		return;
+
+	ClipCursor( &s_rcPrevCursorClip );
+	s_bCursorClipped = false;
+}
+
+static void ClipCursorToWindowCenter()
+{
+	HWND hWnd = GetForegroundWindow();
+	DWORD nProcessId = 0;
+	if ( !hWnd || !GetWindowThreadProcessId( hWnd, &nProcessId ) || nProcessId != GetCurrentProcessId() )
+	{
+		ReleaseCursorClip();
+		return;
+	}
+
+	RECT rcClient;
+	if ( !GetClientRect( hWnd, &rcClient ) )
+		return;
+	POINT center;
+	center.x = ( rcClient.right - rcClient.left ) >> 1;
+	center.y = ( rcClient.bottom - rcClient.top ) >> 1;
+	ClientToScreen( hWnd, &center );
+
+	RECT rcClip;
+	SetRect( &rcClip, center.x, center.y, center.x + 1, center.y + 1 );
+
+	if ( !s_bCursorClipped )
+	{
+		GetClipCursor( &s_rcPrevCursorClip );
+		s_bCursorClipped = true;
+	}
+	s_flCursorClipTime = Plat_FloatTime();
+
+	RECT rcCurrent;
+	if ( !GetClipCursor( &rcCurrent ) || !EqualRect( &rcCurrent, &rcClip ) )
+	{
+		ClipCursor( &rcClip );
+	}
+}
+
+class CRawInputCursorClipRelease : public CAutoGameSystemPerFrame
+{
+public:
+	CRawInputCursorClipRelease( char const *pszName )
+		: CAutoGameSystemPerFrame( pszName )
+	{
+	}
+
+	virtual void Update( float frametime ) OVERRIDE
+	{
+		if ( s_bCursorClipped && Plat_FloatTime() - s_flCursorClipTime > 0.1 )
+		{
+			ReleaseCursorClip();
+		}
+	}
+
+	virtual void Shutdown() OVERRIDE
+	{
+		ReleaseCursorClip();
+	}
+};
+CRawInputCursorClipRelease g_RawInputCursorClipRelease( "CRawInputCursorClipRelease" );
+#endif
+
 #if DEBUG
 ConVar cl_mouselook( "cl_mouselook", "1", FCVAR_ARCHIVE, "Set to 1 to use mouse for look, 0 for keyboard look." );
 #else
@@ -170,6 +246,9 @@ void CInput::DeactivateMouse (void)
 		}
 		m_fMouseActive = false;
 		vgui::surface()->SetCursor( vgui::dc_arrow );
+#if defined( WIN32 ) && !defined( _X360 )
+		ReleaseCursorClip();
+#endif
 #if !defined( PLATFORM_WINDOWS )
 		// now put the mouse back in the middle of the screen
 		ResetMouse();
@@ -584,17 +663,29 @@ void CInput::AccumulateMouse( void )
 	int y = h >> 1;	y;
 
 	//only accumulate mouse if we are not moving the camera with the mouse
+	static bool s_bHadLockedCursor = false;
+	static bool s_bAbsolutePointer = false;
+	static int s_nLastCursorX = 0;
+	static int s_nLastCursorY = 0;
+
 	if ( !m_fCameraInterceptingMouse && vgui::surface()->IsCursorLocked() )
 	{
 		//Assert( !vgui::surface()->IsCursorVisible() );
 		// By design, we follow the old mouse path even when using SDL for Windows, to retain old mouse behavior.
 #if defined( PLATFORM_WINDOWS )
 		int current_posx, current_posy;
+		GetMousePos( current_posx, current_posy );
 
-		GetMousePos(current_posx, current_posy);
-
-		m_flAccumulatedMouseXMovement += current_posx - x;
-		m_flAccumulatedMouseYMovement += current_posy - y;
+		if ( s_bHadLockedCursor )
+		{
+			int dx = s_bAbsolutePointer ? ( current_posx - s_nLastCursorX ) : ( current_posx - x );
+			int dy = s_bAbsolutePointer ? ( current_posy - s_nLastCursorY ) : ( current_posy - y );
+			m_flAccumulatedMouseXMovement += dx;
+			m_flAccumulatedMouseYMovement += dy;
+		}
+		s_nLastCursorX = current_posx;
+		s_nLastCursorY = current_posy;
+		s_bHadLockedCursor = true;
 		
 #elif defined( USE_SDL )
 		int dx, dy;
@@ -606,15 +697,28 @@ void CInput::AccumulateMouse( void )
 #endif
 		// force the mouse to the center, so there's room to move
 		ResetMouse();
+#if defined( PLATFORM_WINDOWS )
+		// Detect absolute pointers (SteamVR Desktop View laser, RDP, Parsec, pen) that override SetCursorPos
+		int post_x = x, post_y = y;
+		GetMousePos( post_x, post_y );
+		s_bAbsolutePointer = ( abs( post_x - x ) > 2 || abs( post_y - y ) > 2 );
+#endif
 	}
 	else if ( m_fMouseActive )
 	{
+		s_bHadLockedCursor = false;
+		s_bAbsolutePointer = false;
 		// Clamp
 		int ox, oy;
 		GetMousePos( ox, oy );
 		ox = clamp( ox, 0, w - 1 );
 		oy = clamp( oy, 0, h - 1 );
 		SetMousePos( ox, oy );
+	}
+	else
+	{
+		s_bHadLockedCursor = false;
+		s_bAbsolutePointer = false;
 	}
 
 
@@ -684,6 +788,17 @@ void CInput::MouseMove( CUserCmd *cmd )
 
 		// Re-center the mouse.
 		ResetMouse();
+
+#if defined( WIN32 ) && !defined( _X360 )
+		if ( m_rawinput.GetBool() && m_rawinput_clipcursor.GetBool() )
+		{
+			ClipCursorToWindowCenter();
+		}
+		else
+		{
+			ReleaseCursorClip();
+		}
+#endif
 	}
 
 	// Store out the new viewangles.

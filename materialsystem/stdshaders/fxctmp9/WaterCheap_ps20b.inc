@@ -188,7 +188,10 @@ public:
 		bool bAllStaticVarsDefined = m_bCONVERT_TO_SRGB && m_bMULTITEXTURE && m_bFRESNEL && m_bBLEND && m_bREFRACTALPHA && m_bHDRTYPE && m_bNORMAL_DECODE_MODE;
 		Assert( bAllStaticVarsDefined );
 #endif // _DEBUG
-		return ( 4 * m_nCONVERT_TO_SRGB ) + ( 8 * m_nMULTITEXTURE ) + ( 16 * m_nFRESNEL ) + ( 32 * m_nBLEND ) + ( 64 * m_nREFRACTALPHA ) + ( 128 * m_nHDRTYPE ) + ( 384 * m_nNORMAL_DECODE_MODE ) + 0;
+		static int s_nDyn = 0;
+		if ( !s_nDyn ) s_nDyn = ShaderLib_GetVCSDynamicCombos( "watercheap_ps20b", false, 6 );
+		int nDyn = s_nDyn ? s_nDyn : 6;
+		return nDyn * ( ( 1 * m_nCONVERT_TO_SRGB ) + ( 2 * m_nMULTITEXTURE ) + ( 4 * m_nFRESNEL ) + ( 8 * m_nBLEND ) + ( 16 * m_nREFRACTALPHA ) + ( 32 * m_nHDRTYPE ) + ( 96 * m_nNORMAL_DECODE_MODE ) + 0 );
 	}
 };
 #define shaderStaticTest_watercheap_ps20b psh_forgot_to_set_static_MULTITEXTURE + psh_forgot_to_set_static_FRESNEL + psh_forgot_to_set_static_BLEND + psh_forgot_to_set_static_REFRACTALPHA + psh_forgot_to_set_static_HDRTYPE + psh_forgot_to_set_static_NORMAL_DECODE_MODE + 0
@@ -223,7 +226,7 @@ private:
 public:
 	void SetPIXELFOGTYPE( int i )
 	{
-		Assert( i >= 0 && i <= 1 );
+		Assert( i >= 0 && i <= 2 );
 		m_nPIXELFOGTYPE = i;
 #ifdef _DEBUG
 		m_bPIXELFOGTYPE = true;
@@ -256,6 +259,14 @@ public:
 		bool bAllDynamicVarsDefined = m_bHDRENABLED && m_bPIXELFOGTYPE;
 		Assert( bAllDynamicVarsDefined );
 #endif // _DEBUG
+		static int s_nDyn = 0;
+		if ( !s_nDyn ) s_nDyn = ShaderLib_GetVCSDynamicCombos( "watercheap_ps20b", false, 6 );
+		int nDyn = s_nDyn ? s_nDyn : 6;
+		if ( nDyn <= 4 )
+		{
+			int nFog = ( m_nPIXELFOGTYPE == 2 ) ? 0 : m_nPIXELFOGTYPE;
+			return ( 1 * m_nHDRENABLED ) + ( 2 * nFog ) + 0;
+		}
 		return ( 1 * m_nHDRENABLED ) + ( 2 * m_nPIXELFOGTYPE ) + 0;
 	}
 };

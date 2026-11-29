@@ -10,6 +10,9 @@
 
 #include "cbase.h"
 #include "clientmode_shared.h"
+#include "c_postprocesscontroller.h"
+#include "c_colorcorrection.h"
+#include "viewpostprocess.h"
 #include "iinput.h"
 #include "view_shared.h"
 #include "iviewrender.h"
@@ -23,6 +26,7 @@
 #include <KeyValues.h>
 #include <vgui_controls/AnimationController.h>
 #include "vgui_int.h"
+#include "glow_outline_effect.h"
 #include "hud_macros.h"
 #include "hltvcamera.h"
 #include "particlemgr.h"
@@ -169,11 +173,11 @@ CON_COMMAND_F( crash, "Crash the client. Optional parameter -- type of crash:\n 
 	switch (crashtype)
 	{
 		case 0:
-			dummy = *((int *) NULL);
+			dummy = *((volatile int *) NULL);
 			Msg("Crashed! %d\n", dummy); // keeps dummy from optimizing out
 			break;
 		case 1:
-			*((int *)NULL) = 42;
+			*((volatile int *)NULL) = 42;
 			break;
 #if defined( _X360 )
 		case 2:
@@ -289,6 +293,10 @@ ClientModeShared::ClientModeShared()
 	m_pChatElement = NULL;
 	m_pWeaponSelection = NULL;
 	m_nRootSize[ 0 ] = m_nRootSize[ 1 ] = -1;
+
+	m_pCurrentPostProcessController = NULL;
+	m_PostProcessLerpTimer.Invalidate();
+	m_pCurrentColorCorrection = NULL;
 
 #if defined( REPLAY_ENABLED )
 	m_pReplayReminderPanel = NULL;
@@ -603,6 +611,8 @@ void ClientModeShared::Update()
 		m_pViewport->SetVisible( cl_drawhud.GetBool() );
 	}
 
+	UpdatePostProcessingEffects();
+
 	UpdateRumbleEffects();
 
 	if ( cl_show_num_particle_systems.GetBool() )
@@ -752,6 +762,8 @@ int ClientModeShared::HudElementKeyInput( int down, ButtonCode_t keynum, const c
 //-----------------------------------------------------------------------------
 bool ClientModeShared::DoPostScreenSpaceEffects( const CViewSetup *pSetup )
 {
+	g_GlowObjectManager.RenderGlowEffects( pSetup, 0 );
+
 #if defined( REPLAY_ENABLED )
 	if ( engine->IsPlayingDemo() )
 	{
@@ -841,9 +853,115 @@ void ClientModeShared::LevelShutdown( void )
  		s_hVGuiContext = DEFAULT_VGUI_CONTEXT;
 	}
 
+	// Always reset post-processing and color correction on level unload
+	m_CurrentPostProcessParameters = PostProcessParameters_t();
+	m_LerpStartPostProcessParameters = PostProcessParameters_t();
+	m_LerpEndPostProcessParameters = PostProcessParameters_t();
+	m_pCurrentPostProcessController = NULL;
+	m_pCurrentColorCorrection = NULL;
+	m_PostProcessLerpTimer.Invalidate();
+	SetPostProcessParams( &m_CurrentPostProcessParameters );
+
 	// Reset any player explosion/shock effects
 	CLocalPlayerFilter filter;
 	enginesound->SetPlayerDSP( filter, 0, true );
+}
+
+void ClientModeShared::OnColorCorrectionWeightsReset( void )
+{
+	C_ColorCorrection *pNewColorCorrection = NULL;
+	C_ColorCorrection *pOldColorCorrection = m_pCurrentColorCorrection;
+	C_BasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer();
+	if ( pPlayer )
+	{
+		pNewColorCorrection = pPlayer->GetActiveColorCorrection();
+	}
+
+	if ( pNewColorCorrection != pOldColorCorrection )
+	{
+		if ( pOldColorCorrection )
+		{
+			pOldColorCorrection->EnableOnClient( false );
+		}
+		if ( pNewColorCorrection )
+		{
+			pNewColorCorrection->EnableOnClient( true, pOldColorCorrection == NULL );
+		}
+		m_pCurrentColorCorrection = pNewColorCorrection;
+	}
+}
+
+float ClientModeShared::GetColorCorrectionScale( void ) const
+{
+	return 1.0f;
+}
+
+extern bool g_bPostProcessNeedsRestore;
+
+void ClientModeShared::UpdatePostProcessingEffects()
+{
+	C_PostProcessController *pNewPostProcessController = NULL;
+	C_BasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer();
+
+	if ( pPlayer )
+	{
+		pNewPostProcessController = pPlayer->GetActivePostProcessController();
+	}
+
+	if ( !pNewPostProcessController )
+	{
+		if ( m_pCurrentPostProcessController != NULL )
+		{
+			m_CurrentPostProcessParameters = PostProcessParameters_t();
+			m_LerpEndPostProcessParameters = PostProcessParameters_t();
+			m_pCurrentPostProcessController = NULL;
+			SetPostProcessParams( &m_CurrentPostProcessParameters );
+		}
+		return;
+	}
+
+	if ( pNewPostProcessController != m_pCurrentPostProcessController )
+	{
+		m_pCurrentPostProcessController = pNewPostProcessController;
+	}
+
+	if ( m_LerpEndPostProcessParameters != pNewPostProcessController->m_PostProcessParameters )
+	{
+		m_LerpStartPostProcessParameters = m_CurrentPostProcessParameters;
+		m_LerpEndPostProcessParameters = pNewPostProcessController->m_PostProcessParameters;
+
+		float flFadeTime = pNewPostProcessController->m_PostProcessParameters.m_flParameters[ PPPN_FADE_TIME ];
+		if ( flFadeTime <= 0.0f )
+		{
+			flFadeTime = 0.001f;
+		}
+		m_PostProcessLerpTimer.Start( flFadeTime );
+	}
+	else if ( g_bPostProcessNeedsRestore )
+	{
+		m_PostProcessLerpTimer.Invalidate();
+		g_bPostProcessNeedsRestore = false;
+	}
+
+	float flRemainingRatio = 0.0f;
+	if ( m_PostProcessLerpTimer.HasStarted() && !m_PostProcessLerpTimer.IsElapsed() )
+	{
+		float flDur = m_PostProcessLerpTimer.GetCountdownDuration();
+		if ( flDur > 0.0f )
+		{
+			flRemainingRatio = clamp( m_PostProcessLerpTimer.GetRemainingTime() / flDur, 0.0f, 1.0f );
+		}
+	}
+	float flLerpFactor = 1.0f - flRemainingRatio;
+	for ( int nParameter = 0; nParameter < POST_PROCESS_PARAMETER_COUNT; ++nParameter )
+	{
+		m_CurrentPostProcessParameters.m_flParameters[nParameter] =
+			Lerp( flLerpFactor,
+				m_LerpStartPostProcessParameters.m_flParameters[nParameter],
+				m_LerpEndPostProcessParameters.m_flParameters[nParameter] );
+	}
+
+	SetPostProcessParams( &m_CurrentPostProcessParameters );
 }
 
 

@@ -308,17 +308,19 @@ void CDialogAddServer::ApplySchemeSettings( IScheme *pScheme )
 {
 	BaseClass::ApplySchemeSettings( pScheme );
 
+	extern bool GameSupportsReplay();
 	ImageList *imageList = new ImageList(false);
 	imageList->AddImage(scheme()->GetImage("servers/icon_password", false));
 	imageList->AddImage(scheme()->GetImage("servers/icon_bots", false));
 	imageList->AddImage(scheme()->GetImage("servers/icon_robotron", false));
 	imageList->AddImage(scheme()->GetImage("servers/icon_secure_deny", false));
-	imageList->AddImage(scheme()->GetImage("servers/icon_replay", false));
+	if ( GameSupportsReplay() )
+		imageList->AddImage(scheme()->GetImage("servers/icon_replay", false));
 
 	int passwordColumnImage = imageList->AddImage(scheme()->GetImage("servers/icon_password_column", false));
 	int botColumnImage = imageList->AddImage(scheme()->GetImage("servers/icon_bots_column", false));
 	int secureColumnImage = imageList->AddImage(scheme()->GetImage("servers/icon_robotron_column", false));
-	int replayColumnImage = imageList->AddImage(scheme()->GetImage("servers/icon_replay_column", false));
+	int replayColumnImage = GameSupportsReplay() ? imageList->AddImage(scheme()->GetImage("servers/icon_replay_column", false)) : 0;
 
 	m_pDiscoveredGames->SetImageList(imageList, true);
 	vgui::HFont hFont = pScheme->GetFont( "ListSmall", IsProportional() );

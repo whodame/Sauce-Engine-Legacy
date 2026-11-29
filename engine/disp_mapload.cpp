@@ -269,7 +269,8 @@ void FillStaticBuffer(
 	CDispInfo *pDisp,
 	const CCoreDispInfo *pCoreDisp,
 	const CDispVert *pVerts,
-	int nLightmaps )
+	int nLightmaps,
+	const CDispMultiBlend *pMultiBlend = NULL )
 {
 #ifndef SWDS
 	// Put the verts into the buffer.
@@ -281,6 +282,9 @@ void FillStaticBuffer(
 	
 	SurfaceCtx_t ctx;
 	SurfSetupSurfaceContext( ctx, pDisp->GetParent() );
+
+	IMaterial *pDispMat = MSurf_TexInfo( pDisp->GetParent() )->material;
+	bool bIs4WayBlend = ( pDispMat && pDispMat->GetShaderName() && Q_stristr( pDispMat->GetShaderName(), "4WayBlend" ) != NULL );
 	
 	for( int i=0; i < nVerts; i++ )
 	{
@@ -312,7 +316,39 @@ void FillStaticBuffer(
 		float flAlpha = ( ( CCoreDispInfo * )pCoreDisp )->GetAlpha( i );
 		flAlpha *= ( 1.0f / 255.0f );
 		flAlpha = clamp( flAlpha, 0.0f, 1.0f );
-		builder.Color4f( 1.0f, 1.0f, 1.0f, flAlpha );
+		if ( bIs4WayBlend )
+		{
+			float w0, w1, w2, w3;
+			if ( pMultiBlend )
+			{
+				w0 = IsFinite( pMultiBlend[i].m_vMultiBlend[0] ) ? clamp( pMultiBlend[i].m_vMultiBlend[0], 0.0f, 1.0f ) : 0.0f;
+				w1 = IsFinite( pMultiBlend[i].m_vMultiBlend[1] ) ? clamp( pMultiBlend[i].m_vMultiBlend[1], 0.0f, 1.0f ) : 0.0f;
+				w2 = IsFinite( pMultiBlend[i].m_vMultiBlend[2] ) ? clamp( pMultiBlend[i].m_vMultiBlend[2], 0.0f, 1.0f ) : 0.0f;
+				w3 = IsFinite( pMultiBlend[i].m_vMultiBlend[3] ) ? clamp( pMultiBlend[i].m_vMultiBlend[3], 0.0f, 1.0f ) : 0.0f;
+				float flSum = w0 + w1 + w2 + w3;
+				if ( flSum > 1e-4f )
+				{
+					float flInv = 1.0f / flSum;
+					w0 *= flInv; w1 *= flInv; w2 *= flInv; w3 *= flInv;
+				}
+				else
+				{
+					w0 = 1.0f - flAlpha; w1 = flAlpha; w2 = 0.0f; w3 = 0.0f;
+				}
+			}
+			else
+			{
+				w0 = 1.0f - flAlpha;
+				w1 = flAlpha;
+				w2 = 0.0f;
+				w3 = 0.0f;
+			}
+			builder.Color4f( w0, w1, w2, w3 );
+		}
+		else
+		{
+			builder.Color4f( 1.0f, 1.0f, 1.0f, flAlpha );
+		}
 		
 		if( nLightmaps > 1 )
 		{
@@ -493,13 +529,13 @@ bool DispInfo_CreateFromMapDisp( model_t *pWorld, int iDisp, const ddispinfo_t *
 //			*pVerts - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-void DispInfo_CreateStaticBuffersAndTags( model_t *pWorld, int iDisp, CCoreDispInfo *pCoreDisp, const CDispVert *pVerts )
+void DispInfo_CreateStaticBuffersAndTags( model_t *pWorld, int iDisp, CCoreDispInfo *pCoreDisp, const CDispVert *pVerts, const CDispMultiBlend *pMultiBlend = NULL )
 {
 	// Get the matching CDispInfo to fill in.
 	CDispInfo *pDisp = GetModelDisp( pWorld, iDisp );
 
 	// Now copy the CCoreDisp's data into the static buffer.
-	FillStaticBuffer( pDisp->m_pMesh, pDisp, pCoreDisp, pVerts, pDisp->NumLightMaps() );
+	FillStaticBuffer( pDisp->m_pMesh, pDisp, pCoreDisp, pVerts, pDisp->NumLightMaps(), pMultiBlend );
 
 	// Now build the tagged data for visualization.
 	BuildTagData( pCoreDisp, pDisp );
@@ -664,6 +700,44 @@ bool DispInfo_LoadDisplacements( model_t *pWorld, bool bRestoring )
 	CMapLoadHelper lhDispVerts( LUMP_DISP_VERTS );
 	CMapLoadHelper lhDispTris( LUMP_DISP_TRIS );
 
+	// CS:GO / Alien Swarm / Portal 2 4-way displacement blending (LUMP_DISP_MULTIBLEND = 63).
+	// Auto-detect which displacements own the multiblend vertex stream by matching exact vertex counts.
+	int nMultiBlendBytes = CMapLoadHelper::LumpSize( LUMP_DISP_MULTIBLEND );
+	int nMultiBlendTotalVerts = ( nMultiBlendBytes > 0 && ( nMultiBlendBytes % (int)sizeof( CDispMultiBlend ) ) == 0 )
+		? ( nMultiBlendBytes / (int)sizeof( CDispMultiBlend ) ) : 0;
+	int nMultiBlendMode = 0; // 0: none, 1: (minTess & 0x80000001)==0x80000001, 2: (minTess & 0x40000000)!=0, 3: (minTess & 0x80000000)!=0, 4: all disps
+	if ( nMultiBlendTotalVerts > 0 )
+	{
+		int nSumFlagBit = 0, nSumBit30 = 0, nSumBit31 = 0, nSumAll = 0;
+		for ( int i = 0; i < nDisplacements; ++i )
+		{
+			int nv = NUM_DISP_POWER_VERTS( tempDisps[i].power );
+			nSumAll += nv;
+			if ( ( (unsigned int)tempDisps[i].minTess & 0x80000001u ) == 0x80000001u )
+				nSumFlagBit += nv;
+			if ( ( (unsigned int)tempDisps[i].minTess & 0x40000000u ) != 0 )
+				nSumBit30 += nv;
+			if ( ( (unsigned int)tempDisps[i].minTess & 0x80000000u ) != 0 )
+				nSumBit31 += nv;
+		}
+		if ( nSumFlagBit == nMultiBlendTotalVerts )      nMultiBlendMode = 1;
+		else if ( nSumBit30 == nMultiBlendTotalVerts )   nMultiBlendMode = 2;
+		else if ( nSumBit31 == nMultiBlendTotalVerts )   nMultiBlendMode = 3;
+		else if ( nSumAll == nMultiBlendTotalVerts )     nMultiBlendMode = 4;
+	}
+	CUtlMemory< CDispMultiBlend > multiBlendBuf;
+	CUtlVector< const CDispMultiBlend * > aDispMultiBlend;
+	aDispMultiBlend.SetCount( nDisplacements );
+	for ( int i = 0; i < nDisplacements; ++i )
+		aDispMultiBlend[i] = NULL;
+	int iCurMultiBlendVert = 0;
+	if ( nMultiBlendMode != 0 )
+	{
+		multiBlendBuf.EnsureCapacity( nMultiBlendTotalVerts );
+		CMapLoadHelper lhDispMultiBlend( LUMP_DISP_MULTIBLEND );
+		lhDispMultiBlend.LoadLumpData( 0, nMultiBlendTotalVerts * sizeof( CDispMultiBlend ), multiBlendBuf.Base() );
+	}
+
 	for ( iDisp = 0; iDisp < nDisplacements; ++iDisp )
 	{
 		// Get the current map displacement.
@@ -676,6 +750,41 @@ bool DispInfo_LoadDisplacements( model_t *pWorld, bool bRestoring )
 		ErrorIfNot( nVerts <= MAX_DISPVERTS, ( "DispInfo_LoadDisplacements: invalid vertex count (%d)", nVerts ) );
 		lhDispVerts.LoadLumpData( iCurVert * sizeof(CDispVert), nVerts*sizeof(CDispVert), tempVerts );
 		iCurVert += nVerts;
+
+		// If this displacement has CS:GO LUMP_DISP_MULTIBLEND data, retain per-vertex 4-way weights
+		// for Lightmapped_4WayBlend and also synthesize legacy 2-way alpha for WorldVertexTransition fallback.
+		bool bHasMultiBlend = false;
+		if ( nMultiBlendMode == 1 )      bHasMultiBlend = ( ( (unsigned int)pMapDisp->minTess & 0x80000001u ) == 0x80000001u );
+		else if ( nMultiBlendMode == 2 ) bHasMultiBlend = ( ( (unsigned int)pMapDisp->minTess & 0x40000000u ) != 0 );
+		else if ( nMultiBlendMode == 3 ) bHasMultiBlend = ( ( (unsigned int)pMapDisp->minTess & 0x80000000u ) != 0 );
+		else if ( nMultiBlendMode == 4 ) bHasMultiBlend = true;
+		if ( bHasMultiBlend && ( iCurMultiBlendVert + nVerts <= nMultiBlendTotalVerts ) )
+		{
+			const CDispMultiBlend *pMB = multiBlendBuf.Base() + iCurMultiBlendVert;
+			aDispMultiBlend[iDisp] = pMB;
+			iCurMultiBlendVert += nVerts;
+
+			bool bAnyLegacyAlpha = false;
+			for ( int v = 0; v < nVerts; ++v )
+			{
+				if ( tempVerts[v].m_flAlpha > 0.001f )
+				{
+					bAnyLegacyAlpha = true;
+					break;
+				}
+			}
+			if ( !bAnyLegacyAlpha )
+			{
+				for ( int v = 0; v < nVerts; ++v )
+				{
+					float w = pMB[v].m_vMultiBlend[1] + pMB[v].m_vMultiBlend[2] + pMB[v].m_vMultiBlend[3];
+					if ( IsFinite( w ) )
+					{
+						tempVerts[v].m_flAlpha = clamp( w * 255.0f, 0.0f, 255.0f );
+					}
+				}
+			}
+		}
 
 		// Load the triangle indices from the file.
 		int nTris = NUM_DISP_POWER_TRIS( pMapDisp->power );
@@ -694,7 +803,7 @@ bool DispInfo_LoadDisplacements( model_t *pWorld, bool bRestoring )
 	// Fill in the static buffers.
 	for ( iDisp = 0; iDisp < nDisplacements; ++iDisp )
 	{
-		DispInfo_CreateStaticBuffersAndTags( pWorld, iDisp, aCoreDisps[iDisp], tempVerts );
+		DispInfo_CreateStaticBuffersAndTags( pWorld, iDisp, aCoreDisps[iDisp], tempVerts, aDispMultiBlend[iDisp] );
 		
 		// Copy over the now blended normals
 		CDispInfo *pDisp = GetModelDisp( pWorld, iDisp );

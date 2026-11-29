@@ -540,7 +540,7 @@ struct leafnums_t
 int CM_BoxLeafnums( leafnums_t &context, const Vector &center, const Vector &extents, int nodenum )
 {
         int leafCount = 0;
-        const int NODELIST_MAX = 1024;
+        const int NODELIST_MAX = 4096;
         int nodeList[NODELIST_MAX];
         int nodeReadIndex = 0;
         int nodeWriteIndex = 0;
@@ -618,7 +618,7 @@ int	CM_BoxLeafnums ( const Vector& mins, const Vector& maxs, int *list, int list
 #if 0
 int CM_BoxClusters( leafnums_t * RESTRICT pContext, const Vector &center, const Vector &extents, int nodenum )
 {
-	const int NODELIST_MAX = 1024;
+	const int NODELIST_MAX = 4096;
 	int nodeList[NODELIST_MAX];
 	int nodeReadIndex = 0;
 	int nodeWriteIndex = 0;

@@ -138,8 +138,8 @@ public:
 
 public:
 	// These methods return a box defined in the space of the entity
-	virtual const Vector&	OBBMinsPreScaled() const { return OBBMins(); }
-	virtual const Vector&	OBBMaxsPreScaled() const { return OBBMaxs(); }
+	virtual const Vector&	OBBMinsPreScaled() const { return ( GetSolid() == SOLID_VPHYSICS ) ? m_pModel->mins : OBBMins(); }
+	virtual const Vector&	OBBMaxsPreScaled() const { return ( GetSolid() == SOLID_VPHYSICS ) ? m_pModel->maxs : OBBMaxs(); }
 	virtual const Vector&	OBBMins() const;
 	virtual const Vector&	OBBMaxs() const;
 
@@ -264,6 +264,7 @@ public:
 
 	// Create VPhysics representation
 	void CreateVPhysics( IPhysicsEnvironment *physenv, IVPhysicsKeyHandler *pDefaults, void *pGameData );
+	CPhysCollide *GetPhysCollide();
 
 	float Radius() const { return m_flRadius; }
 	int Flags() const { return m_Flags; }
@@ -304,7 +305,7 @@ private:
 	unsigned char			m_nSolidType;
 	unsigned char			m_Skin;
 	unsigned char			m_Flags;
-	unsigned short			m_FirstLeaf;
+	int						m_FirstLeaf;
 	unsigned short			m_LeafCount;
 	CBaseHandle				m_EntHandle;	// FIXME: Do I need client + server handles?
 	ClientRenderHandle_t	m_RenderHandle;
@@ -325,6 +326,12 @@ private:
 	// because the time at which the static props are unserialized
 	// doesn't necessarily match the time at which we can initialize the light cache
 	Vector					m_LightingOrigin;
+
+	// Uniform prop scale (CS:GO StaticPropLumpV11_t) and scaled collision cache
+	float					m_flPropScale;
+	Vector					m_ScaledMins;
+	Vector					m_ScaledMaxs;
+	CPhysCollide*			m_pScaledCollide;
 };
 
 
@@ -377,6 +384,10 @@ public:
 	//===================================================================
 
 	virtual bool PropHasBakedLightingDisabled( IHandleEntity *pHandleEntity) const;
+	virtual CPhysCollide *GetStaticPropCollide( IHandleEntity *pHandleEntity );
+
+	CPhysCollide *GetOrCreateScaledCollide( const model_t *pModel, CPhysCollide *pBaseCollide, float flScale );
+	void PurgeScaledCollides();
 
 	// Internal methods
 	const Vector &ViewOrigin() const { return m_vecLastViewOrigin; }
@@ -437,6 +448,14 @@ private:
 	// Static props that fade...
 	CUtlVector<StaticPropFade_t>	m_StaticPropFade;
 
+	struct ScaledCollideCacheEntry_t
+	{
+		const model_t	*m_pModel;
+		float			m_flScale;
+		CPhysCollide	*m_pCollide;
+	};
+	CUtlVector<ScaledCollideCacheEntry_t>	m_ScaledCollides;
+
 	bool							m_bLevelInitialized;
 	bool							m_bClientInitialized;
 	Vector							m_vecLastViewOrigin;
@@ -463,6 +482,10 @@ CStaticProp::CStaticProp() : m_pModel(0), m_Alpha(255)
 	m_Partition = PARTITION_INVALID_HANDLE;
 	m_EntHandle = INVALID_EHANDLE_INDEX;
 	m_RenderHandle = INVALID_CLIENT_RENDER_HANDLE;
+	m_flPropScale = 1.0f;
+	m_ScaledMins.Init();
+	m_ScaledMaxs.Init();
+	m_pScaledCollide = NULL;
 }
 
 CStaticProp::~CStaticProp()
@@ -546,10 +569,43 @@ bool CStaticProp::Init( int index, StaticPropLump_t &lump, model_t *pModel )
 	// Cache the model to world matrix since it never changes.
 	AngleMatrix( lump.m_Angles, lump.m_Origin, m_ModelToWorld );
 
+	// CS:GO StaticPropLumpV11_t uniform prop scale
+	float flPropScale = lump.m_flPropScale;
+	if ( !IsFinite( flPropScale ) || flPropScale <= 0.001f )
+	{
+		flPropScale = 1.0f;
+	}
+	m_flPropScale = flPropScale;
+	m_pScaledCollide = NULL;
+	if ( m_pModel )
+	{
+		m_ScaledMins = m_pModel->mins * m_flPropScale;
+		m_ScaledMaxs = m_pModel->maxs * m_flPropScale;
+	}
+	else
+	{
+		m_ScaledMins.Init();
+		m_ScaledMaxs.Init();
+	}
+	if ( fabsf( flPropScale - 1.0f ) > 1e-4f )
+	{
+		for ( int r = 0; r < 3; ++r )
+		{
+			m_ModelToWorld[r][0] *= flPropScale;
+			m_ModelToWorld[r][1] *= flPropScale;
+			m_ModelToWorld[r][2] *= flPropScale;
+		}
+	}
+
 	// Cache the collision bounding box since it'll never change.
 	modelinfo->GetModelRenderBounds( m_pModel, m_RenderBBoxMin, m_RenderBBoxMax );
-	m_flRadius = m_RenderBBoxMin.DistTo( m_RenderBBoxMax ) * 0.5f;
 	TransformAABB( m_ModelToWorld, m_RenderBBoxMin, m_RenderBBoxMax, m_WorldRenderBBoxMin, m_WorldRenderBBoxMax );
+	if ( fabsf( flPropScale - 1.0f ) > 1e-4f )
+	{
+		m_RenderBBoxMin *= flPropScale;
+		m_RenderBBoxMax *= flPropScale;
+	}
+	m_flRadius = m_RenderBBoxMin.DistTo( m_RenderBBoxMax ) * 0.5f;
 
 	// FIXME: Sucky, but unless we want to re-read the static prop lump when the client is
 	// initialized (possible, but also gross), we need to cache off the illum center now
@@ -597,7 +653,7 @@ const Vector& CStaticProp::OBBMins( ) const
 {
 	if ( GetSolid() == SOLID_VPHYSICS )
 	{
-		return m_pModel->mins;
+		return m_ScaledMins;
 	}
 	Vector& tv = AllocTempVector();
 	// FIXME: why doesn't this just return m_RenderBBoxMin?
@@ -609,7 +665,7 @@ const Vector& CStaticProp::OBBMaxs( ) const
 {
 	if ( GetSolid() == SOLID_VPHYSICS )
 	{
-		return m_pModel->maxs;
+		return m_ScaledMaxs;
 	}
 	Vector& tv = AllocTempVector();
 	// FIXME: why doesn't this just return m_RenderBBoxMax?
@@ -1041,19 +1097,19 @@ int	CStaticProp::DrawModelSlow( int flags )
 	{
 		if ( m_nSolidType == SOLID_VPHYSICS )
 		{
-			// This works because VCollideForModel only uses modelindex for mod_brush
-			// and props are always mod_Studio.
-			vcollide_t * pCollide = CM_VCollideForModel( -1, m_pModel ); 
-			if ( pCollide && pCollide->solidCount == 1 )
+			CPhysCollide *pPhysCollide = GetPhysCollide();
+			if ( pPhysCollide )
 			{
 				static color32 debugColor = {0,255,255,0};
-				DebugDrawPhysCollide( pCollide->solids[0], NULL, m_ModelToWorld, debugColor, false );
+				matrix3x4_t collideToWorld;
+				AngleMatrix( m_Angles, m_Origin, collideToWorld );
+				DebugDrawPhysCollide( pPhysCollide, NULL, collideToWorld, debugColor, false );
 			}
 		}
 		else if ( m_nSolidType == SOLID_BBOX )
 		{
 			static Color debugColor( 0, 255, 255, 255 );
-			RenderWireframeBox( m_Origin, vec3_angle, m_pModel->mins, m_pModel->maxs, debugColor, true );
+			RenderWireframeBox( m_Origin, vec3_angle, m_ScaledMins, m_ScaledMaxs, debugColor, true );
 		}
 	}
 
@@ -1096,6 +1152,28 @@ int CStaticProp::DrawModel( int flags )
 }
 
 //-----------------------------------------------------------------------------
+// Returns the (potentially uniformly-scaled) VPhysics collide for this prop
+//-----------------------------------------------------------------------------
+CPhysCollide *CStaticProp::GetPhysCollide()
+{
+	if ( !m_pModel || m_nSolidType != SOLID_VPHYSICS )
+		return NULL;
+
+	if ( m_pScaledCollide )
+		return m_pScaledCollide;
+
+	vcollide_t *pCollide = CM_VCollideForModel( -1, m_pModel );
+	if ( !pCollide || !pCollide->solidCount )
+		return NULL;
+
+	if ( fabsf( m_flPropScale - 1.0f ) <= 1e-4f )
+		return pCollide->solids[0];
+
+	m_pScaledCollide = s_StaticPropMgr.GetOrCreateScaledCollide( m_pModel, pCollide->solids[0], m_flPropScale );
+	return m_pScaledCollide ? m_pScaledCollide : pCollide->solids[0];
+}
+
+//-----------------------------------------------------------------------------
 // KD Tree
 //-----------------------------------------------------------------------------
 void CStaticProp::InsertPropIntoKDTree()
@@ -1108,15 +1186,15 @@ void CStaticProp::InsertPropIntoKDTree()
 	Vector mins, maxs;
 	matrix3x4_t propToWorld;
 	AngleMatrix( m_Angles, m_Origin, propToWorld );
-	TransformAABB( propToWorld, m_pModel->mins, m_pModel->maxs, mins, maxs ); 
+	TransformAABB( propToWorld, m_ScaledMins, m_ScaledMaxs, mins, maxs ); 
 
 	// If it's using vphysics, get a good AABB
 	if ( m_nSolidType == SOLID_VPHYSICS )
 	{
-		vcollide_t *pCollide = CM_VCollideForModel( -1, m_pModel );
-		if ( pCollide && pCollide->solidCount )
+		CPhysCollide *pPhysCollide = GetPhysCollide();
+		if ( pPhysCollide )
 		{
-			physcollision->CollideGetAABB( &mins, &maxs, pCollide->solids[0], m_Origin, m_Angles );
+			physcollision->CollideGetAABB( &mins, &maxs, pPhysCollide, m_Origin, m_Angles );
 		}
 		else
 		{
@@ -1169,7 +1247,11 @@ void CStaticProp::CreateVPhysics( IPhysicsEnvironment *pPhysEnv, IVPhysicsKeyHan
 
 	if (pVCollide)
 	{
-		pPhysCollide = pVCollide->solids[0];
+		pPhysCollide = GetPhysCollide();
+		if ( !pPhysCollide )
+		{
+			pPhysCollide = pVCollide->solids[0];
+		}
 
 		IVPhysicsKeyParser *pParse = physcollision->VPhysicsKeyParserCreate( pVCollide->pKeyValues );
 		while ( !pParse->Finished() )
@@ -1203,7 +1285,7 @@ void CStaticProp::CreateVPhysics( IPhysicsEnvironment *pPhysEnv, IVPhysicsKeyHan
 #endif
 
 		// If there's no collide, we need a bbox...
-		pPhysCollide = physcollision->BBoxToCollide( m_pModel->mins, m_pModel->maxs );
+		pPhysCollide = physcollision->BBoxToCollide( m_ScaledMins, m_ScaledMaxs );
 		solid.params = g_PhysDefaultObjectParams;
 	}
 
@@ -1256,10 +1338,11 @@ bool CStaticPropMgr::Init()
 //-----------------------------------------------------------------------------
 void CStaticPropMgr::Shutdown()
 {
-	if ( !m_bLevelInitialized )
-		return;
-
-	LevelShutdown();
+	if ( m_bLevelInitialized )
+	{
+		LevelShutdown();
+	}
+	PurgeScaledCollides();
 }
 
 //-----------------------------------------------------------------------------
@@ -1335,6 +1418,8 @@ void CStaticPropMgr::UnserializeModels( CUtlBuffer& buf )
 	// Gotta preallocate the static props here so no rellocations take place
 	// the leaf list stores pointers to these tricky little guys.
 	m_StaticProps.AddMultipleToTail(count);
+	const bool bHasWrappedLeafIndices = ( m_StaticPropLeaves.Count() > 65535 );
+	int nRunningFirstLeaf = 0;
 	for ( int i = 0; i < count; ++i )
 	{
 		int nEntryStart = buf.TellGet();
@@ -1385,7 +1470,35 @@ void CStaticPropMgr::UnserializeModels( CUtlBuffer& buf )
 			}
 		}
 
+		// In CS:GO (BSP v21+), flag bit 0x20 was repurposed as STATIC_PROP_MARKED_FOR_FAST_REFLECTION
+		// instead of HL2's STATIC_PROP_SCREEN_SPACE_FADE. Leaving it set causes world-unit distance
+		// fades (e.g. 1900..2100) to be evaluated as screen-space pixel widths, making static props
+		// randomly vanish depending on view angle and distance.
+		if ( s_MapVersion >= 21 )
+		{
+			lump.m_Flags &= ~STATIC_PROP_SCREEN_SPACE_FADE;
+		}
+
 		m_StaticProps[i].Init( i, lump, m_StaticPropDict[lump.m_PropType].m_pModel );
+
+		// Reconstruct true 32-bit m_FirstLeaf on large CS:GO maps where m_StaticPropLeaves exceeds 65535 entries
+		// and the 16-bit on-disk m_FirstLeaf wraps modulo 65536.
+		if ( bHasWrappedLeafIndices && lump.m_LeafCount > 0 )
+		{
+			unsigned short uLo = (unsigned short)( nRunningFirstLeaf & 0xFFFF );
+			int nHigh = nRunningFirstLeaf & ~0xFFFF;
+			int nTrueFirstLeaf = nHigh | (int)lump.m_FirstLeaf;
+			if ( lump.m_FirstLeaf < uLo && (int)( uLo - lump.m_FirstLeaf ) > 32768 )
+			{
+				nTrueFirstLeaf += 65536;
+			}
+			else if ( lump.m_FirstLeaf > uLo && (int)( lump.m_FirstLeaf - uLo ) > 32768 && nTrueFirstLeaf >= 65536 )
+			{
+				nTrueFirstLeaf -= 65536;
+			}
+			m_StaticProps[i].m_FirstLeaf = nTrueFirstLeaf;
+			nRunningFirstLeaf = nTrueFirstLeaf + lump.m_LeafCount;
+		}
 
 		// For distance-based fading, keep a list of the things that need
 		// to be faded out. Not sure if this is the optimal way of doing it
@@ -1499,6 +1612,8 @@ void CStaticPropMgr::LevelInit()
 		return;
 
 	Assert( !m_bClientInitialized );
+	// Previous level's VPhysics environment has now been torn down; safe to release cached scaled collides.
+	PurgeScaledCollides();
 	m_bLevelInitialized = true;
 
 	// Read in static props that have been compiled into the bsp file
@@ -1558,17 +1673,38 @@ void CStaticPropMgr::LevelInitClient()
 			continue;
 
 		ClientRenderHandle_t handle = m_StaticProps[i].RenderHandle();
-		if ( prop.LeafCount() > 0 )
+		if ( prop.LeafCount() > 0 && prop.FirstLeaf() >= 0 && ( prop.FirstLeaf() + prop.LeafCount() ) <= m_StaticPropLeaves.Count() )
 		{
 			// Add the prop to all the leaves it lies in
 			clientleafsystem->AddRenderableToLeaves( handle, prop.LeafCount(), (unsigned short*)&m_StaticPropLeaves[prop.FirstLeaf()] ); 
 		}
 		else
 		{
-			Vector origin = prop.GetCollisionOrigin();
-			Vector mins = prop.OBBMins();
-			Vector maxs = prop.OBBMaxs();
-			DevMsg( 1, "Static prop in 0 leaves! %s, @ %.1f, %.1f, %.1f\n", modelloader->GetName( prop.GetModel() ), origin.x, origin.y, origin.z );
+			// Fallback for CS:GO props with 0 or out-of-range baked leaves: compute leaves from scaled world AABB.
+			int tempLeaves[256];
+			int topnode = 0;
+			int nComputedLeaves = CM_BoxLeafnums( prop.m_WorldRenderBBoxMin, prop.m_WorldRenderBBoxMax, tempLeaves, ARRAYSIZE( tempLeaves ), &topnode );
+			if ( nComputedLeaves > 0 )
+			{
+				unsigned short usLeaves[256];
+				int nValidLeaves = 0;
+				for ( int l = 0; l < nComputedLeaves && nValidLeaves < ARRAYSIZE( usLeaves ); ++l )
+				{
+					if ( tempLeaves[l] >= 0 && tempLeaves[l] <= 65535 )
+					{
+						usLeaves[nValidLeaves++] = (unsigned short)tempLeaves[l];
+					}
+				}
+				if ( nValidLeaves > 0 )
+				{
+					clientleafsystem->AddRenderableToLeaves( handle, nValidLeaves, usLeaves );
+				}
+			}
+			else
+			{
+				Vector origin = prop.GetCollisionOrigin();
+				DevMsg( 1, "Static prop in 0 leaves! %s, @ %.1f, %.1f, %.1f\n", modelloader->GetName( prop.GetModel() ), origin.x, origin.y, origin.z );
+			}
 		}
 	}
 
@@ -1844,6 +1980,56 @@ bool CStaticPropMgr::PropHasBakedLightingDisabled( IHandleEntity *pHandleEntity 
 	return ( (prop.Flags() & STATIC_PROP_NO_PER_VERTEX_LIGHTING ) != 0 );
 }
 
+CPhysCollide *CStaticPropMgr::GetStaticPropCollide( IHandleEntity *pHandleEntity )
+{
+	if ( !pHandleEntity || !IsStaticProp( pHandleEntity ) )
+		return NULL;
+
+	int nIndex = pHandleEntity->GetRefEHandle().GetEntryIndex();
+	if ( nIndex < 0 || nIndex >= m_StaticProps.Count() )
+		return NULL;
+
+	return m_StaticProps[nIndex].GetPhysCollide();
+}
+
+CPhysCollide *CStaticPropMgr::GetOrCreateScaledCollide( const model_t *pModel, CPhysCollide *pBaseCollide, float flScale )
+{
+	if ( !pModel || !pBaseCollide || !physcollision )
+		return NULL;
+
+	for ( int i = 0; i < m_ScaledCollides.Count(); ++i )
+	{
+		if ( m_ScaledCollides[i].m_pModel == pModel && fabsf( m_ScaledCollides[i].m_flScale - flScale ) <= 1e-4f )
+			return m_ScaledCollides[i].m_pCollide;
+	}
+
+	CPhysCollide *pScaled = physcollision->CreateScaledCollide( pBaseCollide, flScale );
+	if ( !pScaled )
+		return NULL;
+
+	ScaledCollideCacheEntry_t entry;
+	entry.m_pModel = pModel;
+	entry.m_flScale = flScale;
+	entry.m_pCollide = pScaled;
+	m_ScaledCollides.AddToTail( entry );
+	return pScaled;
+}
+
+void CStaticPropMgr::PurgeScaledCollides()
+{
+	if ( physcollision )
+	{
+		for ( int i = 0; i < m_ScaledCollides.Count(); ++i )
+		{
+			if ( m_ScaledCollides[i].m_pCollide )
+			{
+				physcollision->DestroyCollide( m_ScaledCollides[i].m_pCollide );
+			}
+		}
+	}
+	m_ScaledCollides.Purge();
+}
+
 //-----------------------------------------------------------------------------
 // Compute static lighting
 //-----------------------------------------------------------------------------
@@ -1920,6 +2106,22 @@ bool CStaticPropMgr::IsPropInPVS( IHandleEntity *pHandleEntity, const byte *pVis
 
 	int i;
 	int end = prop.FirstLeaf() + prop.LeafCount();
+	if ( prop.LeafCount() <= 0 || prop.FirstLeaf() < 0 || end > m_StaticPropLeaves.Count() )
+	{
+		// Fallback for CS:GO props without valid baked leaf indices: check AABB against PVS
+		int tempLeaves[128];
+		int topnode = 0;
+		int nLeaves = CM_BoxLeafnums( prop.m_WorldRenderBBoxMin, prop.m_WorldRenderBBoxMax, tempLeaves, ARRAYSIZE( tempLeaves ), &topnode );
+		for ( int l = 0; l < nLeaves; ++l )
+		{
+			int clusterID = CM_LeafCluster( tempLeaves[l] );
+			if ( clusterID >= 0 && ( pVis[ clusterID >> 3 ] & ( 1 << ( clusterID & 7 ) ) ) )
+			{
+				return true;
+			}
+		}
+		return false;
+	}
 	for( i = prop.FirstLeaf(); i < end; i++ )
 	{
 		Assert( i >= 0 && i < m_StaticPropLeaves.Count() );

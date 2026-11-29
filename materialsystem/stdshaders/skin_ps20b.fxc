@@ -123,13 +123,14 @@ sampler SelfIllumMaskSampler	: register( s14 );	// selfillummask
 struct PS_INPUT
 {
 	float4 baseTexCoordDetailTexCoord							: TEXCOORD0; // xy=base zw=detail
-	float3 lightAtten											: TEXCOORD1; // Scalar light attenuation factors for FOUR lights
-	float3 worldVertToEyeVectorXYZ_tangentSpaceVertToEyeVectorZ	: TEXCOORD2;
-	float3x3 tangentSpaceTranspose								: TEXCOORD3;
-	//	     second row											: TEXCOORD4;
-	//	     third row											: TEXCOORD5;
+	float4 lightAtten											: TEXCOORD1; // Scalar light attenuation factors for FOUR lights + static2.r
+	float4 worldVertToEyeVectorXYZ_tangentSpaceVertToEyeVectorZ	: TEXCOORD2; // xyz=eyeDir, w=static2.g
+	float4 tangentSpaceTranspose0								: TEXCOORD3;
+	float4 tangentSpaceTranspose1								: TEXCOORD4;
+	float4 tangentSpaceTranspose2								: TEXCOORD5;
 	float4 worldPos_atten3										: TEXCOORD6;
 	float4 projPos_fWrinkleWeight								: TEXCOORD7;
+	float4 vStaticLight0										: COLOR0;
 };
 
 
@@ -153,7 +154,7 @@ float4 main( PS_INPUT i ) : COLOR
 	float3 vWorldPos = i.worldPos_atten3.xyz;
 	float  atten3 = i.worldPos_atten3.w;
 
-	float4 vLightAtten = float4( i.lightAtten, atten3 );
+	float4 vLightAtten = float4( i.lightAtten.xyz, atten3 );
 
 #if WRINKLEMAP
 	float flWrinkleAmount = saturate( -fWrinkleWeight );					// One of these two is zero
@@ -200,7 +201,8 @@ float4 main( PS_INPUT i ) : COLOR
 #endif
 
 	// We need a normal if we're doing any lighting
-	worldSpaceNormal = normalize( mul( i.tangentSpaceTranspose, tangentSpaceNormal ) );
+	float3x3 tangentSpaceTranspose = float3x3( i.tangentSpaceTranspose0.xyz, i.tangentSpaceTranspose1.xyz, i.tangentSpaceTranspose2.xyz );
+	worldSpaceNormal = normalize( mul( tangentSpaceTranspose, tangentSpaceNormal ) );
 
 	float fFresnelRanges = Fresnel( worldSpaceNormal, vEyeDir, g_FresnelRanges );
 	float fRimFresnel = Fresnel4( worldSpaceNormal, vEyeDir );
@@ -220,6 +222,20 @@ float4 main( PS_INPUT i ) : COLOR
 			// These parameters aren't passed by generic shaders:
 			false, 1.0f,
 			bDoDiffuseWarp, DiffuseWarpSampler );
+#if !FLASHLIGHT
+		{
+			float3 vStatic0 = i.vStaticLight0.rgb;
+			float3 vStatic1 = float3( i.lightAtten.w, i.worldVertToEyeVectorXYZ_tangentSpaceVertToEyeVectorZ.w, i.tangentSpaceTranspose0.w );
+			float3 vStatic2 = float3( i.tangentSpaceTranspose1.w, i.tangentSpaceTranspose2.w, i.vStaticLight0.a );
+			float3 dp;
+			dp.x = saturate( dot( tangentSpaceNormal, bumpBasis[0] ) );
+			dp.y = saturate( dot( tangentSpaceNormal, bumpBasis[1] ) );
+			dp.z = saturate( dot( tangentSpaceNormal, bumpBasis[2] ) );
+			dp *= dp;
+			float invSum = 4.5947934f / max( dot( dp, float3( 1.0f, 1.0f, 1.0f ) ), 1e-4f );
+			diffuseLighting += ( dp.x * vStatic0 + dp.y * vStatic1 + dp.z * vStatic2 ) * invSum;
+		}
+#endif
 
 		if( bCubemap )
 		{
@@ -321,7 +337,7 @@ float4 main( PS_INPUT i ) : COLOR
 	{
 #if ( SELFILLUMFRESNEL == 1 ) // To free up the constant register...see top of file
 		// This will apply a Fresnel term based on the vertex normal (not the per-pixel normal!) to help fake and internal glow look
-		float3 vVertexNormal = normalize( float3( i.tangentSpaceTranspose[0].z, i.tangentSpaceTranspose[1].z, i.tangentSpaceTranspose[2].z ) );
+		float3 vVertexNormal = normalize( float3( i.tangentSpaceTranspose0.z, i.tangentSpaceTranspose1.z, i.tangentSpaceTranspose2.z ) );
 		float flSelfIllumFresnel = ( pow( saturate( dot( vVertexNormal.xyz, vEyeDir.xyz ) ), g_SelfIllumScaleBiasExpBrightness.z ) * g_SelfIllumScaleBiasExpBrightness.x ) + g_SelfIllumScaleBiasExpBrightness.y;
 		diffuseComponent = lerp( diffuseComponent, g_SelfIllumTint_and_DetailBlendFactor.rgb * albedo * g_SelfIllumScaleBiasExpBrightness.w, baseColor.a * saturate( flSelfIllumFresnel ) );
 #else

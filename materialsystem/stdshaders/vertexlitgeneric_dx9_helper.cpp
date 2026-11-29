@@ -193,10 +193,20 @@ void InitParamsVertexLitGeneric_DX9( CBaseVSShader *pShader, IMaterialVar** para
 		CLEAR_FLAGS( MATERIAL_VAR_BASEALPHAENVMAPMASK );
 	}
 
+	// CS:GO $envmapmaskintintmasktexture: on unbumped materials, reuse $tintmasktexture directly as $envmapmask.
+	if ( ( info.m_nEnvmapMaskInTintMaskTexture != -1 ) && params[info.m_nEnvmapMaskInTintMaskTexture]->GetIntValue() != 0 &&
+		 ( info.m_nTintMaskTexture != -1 ) && params[info.m_nTintMaskTexture]->IsDefined() &&
+		 ( info.m_nEnvmapMask != -1 ) && !params[info.m_nEnvmapMask]->IsDefined() &&
+		 !hasNormalMapAlphaEnvmapMask &&
+		 ( info.m_nBumpmap == -1 || !params[info.m_nBumpmap]->IsDefined() ) )
+	{
+		params[info.m_nEnvmapMask]->SetStringValue( params[info.m_nTintMaskTexture]->GetStringValue() );
+	}
+
 	if ( IS_FLAG_SET( MATERIAL_VAR_BASEALPHAENVMAPMASK ) && info.m_nBumpmap != -1 && 
 		params[info.m_nBumpmap]->IsDefined() && !hasNormalMapAlphaEnvmapMask )
 	{
-		Warning( "material %s has a normal map and $basealphaenvmapmask.  Must use $normalmapalphaenvmapmask to get specular.\n\n", pMaterialName );
+		DevWarning( "material %s has a normal map and $basealphaenvmapmask.  Must use $normalmapalphaenvmapmask to get specular.\n\n", pMaterialName );
 		params[info.m_nEnvmap]->SetUndefined();
 	}
 	
@@ -205,7 +215,7 @@ void InitParamsVertexLitGeneric_DX9( CBaseVSShader *pShader, IMaterialVar** para
 		params[info.m_nEnvmapMask]->SetUndefined();
 		if ( !hasNormalMapAlphaEnvmapMask )
 		{
-			Warning( "material %s has a normal map and an envmapmask.  Must use $normalmapalphaenvmapmask.\n\n", pMaterialName );
+			DevWarning( "material %s has a normal map and an envmapmask.  Must use $normalmapalphaenvmapmask.\n\n", pMaterialName );
 			params[info.m_nEnvmap]->SetUndefined();
 		}
 	}
@@ -332,6 +342,11 @@ void InitVertexLitGeneric_DX9( CBaseVSShader *pShader, IMaterialVar** params, bo
 		pShader->LoadTexture( info.m_nEnvmapMask );
 	}
 
+	if ( info.m_nTintMaskTexture != -1 && params[info.m_nTintMaskTexture]->IsDefined() )
+	{
+		pShader->LoadTexture( info.m_nTintMaskTexture );
+	}
+
 	if ( (info.m_nDiffuseWarpTexture != -1) && params[info.m_nDiffuseWarpTexture]->IsDefined() )
 	{
 		pShader->LoadTexture( info.m_nDiffuseWarpTexture );
@@ -400,6 +415,15 @@ static void DrawVertexLitGeneric_DX9_Internal( CBaseVSShader *pShader, IMaterial
 
 	if ( bHasDetailTexture )
 	{
+		if ( nDetailBlendMode < 0 || nDetailBlendMode > 9 )
+		{
+			nDetailBlendMode = 0;
+		}
+		if ( ( bHasBump || bHasDiffuseWarp ) && nDetailBlendMode > 6 )
+		{
+			// vertexlit_and_unlit_generic_bump_ps2x.fxc only compiles DETAIL_BLEND_MODE 0..6
+			nDetailBlendMode = 0;
+		}
 		if ( ( nDetailBlendMode == 6 ) && ( ! (g_pHardwareConfig->SupportsPixelShaders_2_b() ) ) )
 		{
 			nDetailBlendMode = 5;								// skip fancy threshold blending if ps2.0
@@ -409,6 +433,11 @@ static void DrawVertexLitGeneric_DX9_Internal( CBaseVSShader *pShader, IMaterial
 	}
 
 	bool bBlendTintByBaseAlpha = IsBoolSet( info.m_nBlendTintByBaseAlpha, params );
+	if ( bBlendTintByBaseAlpha && ( (!bHasFlashlight || IsX360()) && IS_FLAG_SET( MATERIAL_VAR_SELFILLUM ) ) )
+	{
+		// Pixel shader skips BLENDTINTBYBASEALPHA && SELFILLUM; let selfillum win (matches skin_dx9_helper.cpp)
+		bBlendTintByBaseAlpha = false;
+	}
 	float fTintReplaceFactor = GetFloatParam( info.m_nTintReplacesBaseColor, params, 0.0 );
 
 	BlendType_t nBlendType;
@@ -750,13 +779,69 @@ static void DrawVertexLitGeneric_DX9_Internal( CBaseVSShader *pShader, IMaterial
 				static ConVarRef mat_reduceparticles( "mat_reduceparticles" );
 				bool bDoDepthBlend = IsBoolSet( info.m_nDepthBlend, params ) && !mat_reduceparticles.GetBool();
 
-				if ( bDistanceAlpha )
+				bool bUseDistanceAlpha = bDistanceAlpha && !bHasFlashlight;
+				if ( bUseDistanceAlpha )
 				{
-					bDistanceAlphaFromDetail = IsBoolSet( info.m_nDistanceAlphaFromDetail, params );
+					bDistanceAlphaFromDetail = bHasDetailTexture && IsBoolSet( info.m_nDistanceAlphaFromDetail, params );
 					bSoftMask = IsBoolSet( info.m_nSoftEdges, params );
 					bGlow = IsBoolSet( info.m_nGlow, params );
 					bOutline = IsBoolSet( info.m_nOutline, params );
 				}
+
+				// Enforce vertexlit_and_unlit_generic_ps2x.fxc / vs20.fxc SKIP rules so CS:GO VMTs
+				// (e.g. $blendtintbybasealpha + $basealphaenvmapmask) never request skipped combos.
+				bool bUseSeamlessDetail = bSeamlessDetail && bHasDetailTexture;
+				bool bUseSeamlessBase = bSeamlessBase;
+				bool bUseEnvmap = bHasEnvmap;
+				bool bUseEnvmapMask = bHasEnvmapMask;
+				bool bUseBaseAlphaEnvmapMask = hasBaseAlphaEnvmapMask;
+				bool bUseSelfIllum = bHasSelfIllum;
+				bool bUseSelfIllumEnvmapMaskAlpha = hasSelfIllumInEnvMapMask && bUseEnvmapMask;
+				bool bUseBlendTint = bBlendTintByBaseAlpha;
+				bool bUseSRGBInputAdapter = bSRGBInputAdapter;
+
+				if ( bUseSeamlessBase )
+				{
+					bUseBlendTint = false;
+					bUseSRGBInputAdapter = false;
+				}
+				if ( bUseSeamlessBase || bUseSeamlessDetail )
+				{
+					bUseEnvmapMask = false;
+					bUseSelfIllumEnvmapMaskAlpha = false;
+					bUseBaseAlphaEnvmapMask = false;
+				}
+				if ( bUseDistanceAlpha )
+				{
+					bUseEnvmapMask = false;
+					bUseBaseAlphaEnvmapMask = false;
+					bUseSelfIllum = false;
+					bUseSelfIllumEnvmapMaskAlpha = false;
+					bUseSeamlessBase = false;
+					bUseSeamlessDetail = false;
+					bUseEnvmap = false;
+					bUseSRGBInputAdapter = false;
+					if ( !bDistanceAlphaFromDetail )
+					{
+						bUseBlendTint = false;
+					}
+				}
+				if ( bUseSelfIllum )
+				{
+					bUseBlendTint = false;
+					bUseBaseAlphaEnvmapMask = false;
+					bUseSelfIllumEnvmapMaskAlpha = false;
+				}
+				if ( bUseEnvmapMask || bUseBlendTint || !bUseEnvmap )
+				{
+					bUseBaseAlphaEnvmapMask = false;
+				}
+				if ( !bUseEnvmapMask )
+				{
+					bUseSelfIllumEnvmapMaskAlpha = false;
+				}
+				bool bUseLegacyEnvSphereMap = bHasLegacyEnvSphereMap && bUseEnvmap;
+				bool bUseSeparateDetailUVs = !bUseSeamlessDetail && IsBoolSet( info.m_nSeparateDetailUVs, params );
 
 #ifndef _X360
 				if ( !g_pHardwareConfig->HasFastVertexTextures() )
@@ -766,65 +851,65 @@ static void DrawVertexLitGeneric_DX9_Internal( CBaseVSShader *pShader, IMaterial
 
 					DECLARE_STATIC_VERTEX_SHADER( vertexlit_and_unlit_generic_vs20 );
 					SET_STATIC_VERTEX_SHADER_COMBO( VERTEXCOLOR,  bHasVertexColor || bHasVertexAlpha );
-					SET_STATIC_VERTEX_SHADER_COMBO( CUBEMAP,  bHasEnvmap );
+					SET_STATIC_VERTEX_SHADER_COMBO( CUBEMAP,  bUseEnvmap );
 					SET_STATIC_VERTEX_SHADER_COMBO( HALFLAMBERT,  bHalfLambert );
 					SET_STATIC_VERTEX_SHADER_COMBO( FLASHLIGHT,  bHasFlashlight );
-					SET_STATIC_VERTEX_SHADER_COMBO( SEAMLESS_BASE, bSeamlessBase );
-					SET_STATIC_VERTEX_SHADER_COMBO( SEAMLESS_DETAIL, bSeamlessDetail );
-					SET_STATIC_VERTEX_SHADER_COMBO( SEPARATE_DETAIL_UVS, IsBoolSet( info.m_nSeparateDetailUVs, params ) );
+					SET_STATIC_VERTEX_SHADER_COMBO( SEAMLESS_BASE, bUseSeamlessBase );
+					SET_STATIC_VERTEX_SHADER_COMBO( SEAMLESS_DETAIL, bUseSeamlessDetail );
+					SET_STATIC_VERTEX_SHADER_COMBO( SEPARATE_DETAIL_UVS, bUseSeparateDetailUVs );
 					SET_STATIC_VERTEX_SHADER_COMBO( USE_STATIC_CONTROL_FLOW, bUseStaticControlFlow );
-					SET_STATIC_VERTEX_SHADER_COMBO( DONT_GAMMA_CONVERT_VERTEX_COLOR, (! bSRGBWrite ) && bHasVertexColor );
+					SET_STATIC_VERTEX_SHADER_COMBO( DONT_GAMMA_CONVERT_VERTEX_COLOR, (! bSRGBWrite ) && ( bHasVertexColor || bHasVertexAlpha ) );
 					SET_STATIC_VERTEX_SHADER( vertexlit_and_unlit_generic_vs20 );
 
 					if ( g_pHardwareConfig->SupportsPixelShaders_2_b() || g_pHardwareConfig->ShouldAlwaysUseShaderModel2bShaders() ) // Always send Gl this way
 					{
 						DECLARE_STATIC_PIXEL_SHADER( vertexlit_and_unlit_generic_ps20b );
-						SET_STATIC_PIXEL_SHADER_COMBO( SELFILLUM_ENVMAPMASK_ALPHA, ( hasSelfIllumInEnvMapMask && ( bHasEnvmapMask ) ) );
-						SET_STATIC_PIXEL_SHADER_COMBO( CUBEMAP,  bHasEnvmap );
-						SET_STATIC_PIXEL_SHADER_COMBO( CUBEMAP_SPHERE_LEGACY,  bHasLegacyEnvSphereMap );
+						SET_STATIC_PIXEL_SHADER_COMBO( SELFILLUM_ENVMAPMASK_ALPHA, bUseSelfIllumEnvmapMaskAlpha );
+						SET_STATIC_PIXEL_SHADER_COMBO( CUBEMAP,  bUseEnvmap );
+						SET_STATIC_PIXEL_SHADER_COMBO( CUBEMAP_SPHERE_LEGACY,  bUseLegacyEnvSphereMap );
 						SET_STATIC_PIXEL_SHADER_COMBO( DIFFUSELIGHTING,  hasDiffuseLighting );
-						SET_STATIC_PIXEL_SHADER_COMBO( ENVMAPMASK,  bHasEnvmapMask );
-						SET_STATIC_PIXEL_SHADER_COMBO( BASEALPHAENVMAPMASK,  hasBaseAlphaEnvmapMask );
-						SET_STATIC_PIXEL_SHADER_COMBO( SELFILLUM,  bHasSelfIllum );
+						SET_STATIC_PIXEL_SHADER_COMBO( ENVMAPMASK,  bUseEnvmapMask );
+						SET_STATIC_PIXEL_SHADER_COMBO( BASEALPHAENVMAPMASK,  bUseBaseAlphaEnvmapMask );
+						SET_STATIC_PIXEL_SHADER_COMBO( SELFILLUM,  bUseSelfIllum );
 						SET_STATIC_PIXEL_SHADER_COMBO( VERTEXCOLOR,  bHasVertexColor );
 						SET_STATIC_PIXEL_SHADER_COMBO( FLASHLIGHT,  bHasFlashlight );
 						SET_STATIC_PIXEL_SHADER_COMBO( DETAILTEXTURE,  bHasDetailTexture );
 						SET_STATIC_PIXEL_SHADER_COMBO( DETAIL_BLEND_MODE, nDetailBlendMode );
-						SET_STATIC_PIXEL_SHADER_COMBO( SEAMLESS_BASE, bSeamlessBase );
-						SET_STATIC_PIXEL_SHADER_COMBO( SEAMLESS_DETAIL, bSeamlessDetail );
-						SET_STATIC_PIXEL_SHADER_COMBO( DISTANCEALPHA, bDistanceAlpha );
+						SET_STATIC_PIXEL_SHADER_COMBO( SEAMLESS_BASE, bUseSeamlessBase );
+						SET_STATIC_PIXEL_SHADER_COMBO( SEAMLESS_DETAIL, bUseSeamlessDetail );
+						SET_STATIC_PIXEL_SHADER_COMBO( DISTANCEALPHA, bUseDistanceAlpha );
 						SET_STATIC_PIXEL_SHADER_COMBO( DISTANCEALPHAFROMDETAIL, bDistanceAlphaFromDetail );
 						SET_STATIC_PIXEL_SHADER_COMBO( SOFT_MASK, bSoftMask );
 						SET_STATIC_PIXEL_SHADER_COMBO( OUTLINE, bOutline );
 						SET_STATIC_PIXEL_SHADER_COMBO( OUTER_GLOW, bGlow );
 						SET_STATIC_PIXEL_SHADER_COMBO( FLASHLIGHTDEPTHFILTERMODE, nShadowFilterMode );
 						SET_STATIC_PIXEL_SHADER_COMBO( DEPTHBLEND, bDoDepthBlend );
-						SET_STATIC_PIXEL_SHADER_COMBO( SRGB_INPUT_ADAPTER, bSRGBInputAdapter ? 1 : 0 );
-						SET_STATIC_PIXEL_SHADER_COMBO( BLENDTINTBYBASEALPHA, bBlendTintByBaseAlpha );
+						SET_STATIC_PIXEL_SHADER_COMBO( SRGB_INPUT_ADAPTER, bUseSRGBInputAdapter ? 1 : 0 );
+						SET_STATIC_PIXEL_SHADER_COMBO( BLENDTINTBYBASEALPHA, bUseBlendTint );
 						SET_STATIC_PIXEL_SHADER( vertexlit_and_unlit_generic_ps20b );
 					}
 					else // ps_2_0
 					{
 						DECLARE_STATIC_PIXEL_SHADER( vertexlit_and_unlit_generic_ps20 );
-						SET_STATIC_PIXEL_SHADER_COMBO( SELFILLUM_ENVMAPMASK_ALPHA, ( hasSelfIllumInEnvMapMask && ( bHasEnvmapMask ) ) );
-						SET_STATIC_PIXEL_SHADER_COMBO( CUBEMAP,  bHasEnvmap );
-						SET_STATIC_PIXEL_SHADER_COMBO( CUBEMAP_SPHERE_LEGACY,  bHasLegacyEnvSphereMap );
+						SET_STATIC_PIXEL_SHADER_COMBO( SELFILLUM_ENVMAPMASK_ALPHA, bUseSelfIllumEnvmapMaskAlpha );
+						SET_STATIC_PIXEL_SHADER_COMBO( CUBEMAP,  bUseEnvmap );
+						SET_STATIC_PIXEL_SHADER_COMBO( CUBEMAP_SPHERE_LEGACY,  bUseLegacyEnvSphereMap );
 						SET_STATIC_PIXEL_SHADER_COMBO( DIFFUSELIGHTING,  hasDiffuseLighting );
-						SET_STATIC_PIXEL_SHADER_COMBO( ENVMAPMASK,  bHasEnvmapMask );
-						SET_STATIC_PIXEL_SHADER_COMBO( BASEALPHAENVMAPMASK,  hasBaseAlphaEnvmapMask );
-						SET_STATIC_PIXEL_SHADER_COMBO( SELFILLUM,  bHasSelfIllum );
+						SET_STATIC_PIXEL_SHADER_COMBO( ENVMAPMASK,  bUseEnvmapMask );
+						SET_STATIC_PIXEL_SHADER_COMBO( BASEALPHAENVMAPMASK,  bUseBaseAlphaEnvmapMask );
+						SET_STATIC_PIXEL_SHADER_COMBO( SELFILLUM,  bUseSelfIllum );
 						SET_STATIC_PIXEL_SHADER_COMBO( VERTEXCOLOR,  bHasVertexColor );
 						SET_STATIC_PIXEL_SHADER_COMBO( FLASHLIGHT,  bHasFlashlight );
 						SET_STATIC_PIXEL_SHADER_COMBO( DETAILTEXTURE,  bHasDetailTexture );
 						SET_STATIC_PIXEL_SHADER_COMBO( DETAIL_BLEND_MODE, nDetailBlendMode );
-						SET_STATIC_PIXEL_SHADER_COMBO( SEAMLESS_BASE, bSeamlessBase );
-						SET_STATIC_PIXEL_SHADER_COMBO( SEAMLESS_DETAIL, bSeamlessDetail );
-						SET_STATIC_PIXEL_SHADER_COMBO( DISTANCEALPHA, bDistanceAlpha );
+						SET_STATIC_PIXEL_SHADER_COMBO( SEAMLESS_BASE, bUseSeamlessBase );
+						SET_STATIC_PIXEL_SHADER_COMBO( SEAMLESS_DETAIL, bUseSeamlessDetail );
+						SET_STATIC_PIXEL_SHADER_COMBO( DISTANCEALPHA, bUseDistanceAlpha );
 						SET_STATIC_PIXEL_SHADER_COMBO( DISTANCEALPHAFROMDETAIL, bDistanceAlphaFromDetail );
 						SET_STATIC_PIXEL_SHADER_COMBO( SOFT_MASK, bSoftMask );
 						SET_STATIC_PIXEL_SHADER_COMBO( OUTLINE, bOutline );
 						SET_STATIC_PIXEL_SHADER_COMBO( OUTER_GLOW, bGlow );
-						SET_STATIC_PIXEL_SHADER_COMBO( BLENDTINTBYBASEALPHA, bBlendTintByBaseAlpha );
+						SET_STATIC_PIXEL_SHADER_COMBO( BLENDTINTBYBASEALPHA, bUseBlendTint );
 						SET_STATIC_PIXEL_SHADER( vertexlit_and_unlit_generic_ps20 );
 					}
 				}
@@ -836,38 +921,38 @@ static void DrawVertexLitGeneric_DX9_Internal( CBaseVSShader *pShader, IMaterial
 
 					DECLARE_STATIC_VERTEX_SHADER( vertexlit_and_unlit_generic_vs30 );
 					SET_STATIC_VERTEX_SHADER_COMBO( VERTEXCOLOR,  bHasVertexColor || bHasVertexAlpha );
-					SET_STATIC_VERTEX_SHADER_COMBO( CUBEMAP,  bHasEnvmap );
+					SET_STATIC_VERTEX_SHADER_COMBO( CUBEMAP,  bUseEnvmap );
 					SET_STATIC_VERTEX_SHADER_COMBO( HALFLAMBERT,  bHalfLambert );
 					SET_STATIC_VERTEX_SHADER_COMBO( FLASHLIGHT,  bHasFlashlight );
-					SET_STATIC_VERTEX_SHADER_COMBO( SEAMLESS_BASE, bSeamlessBase );
-					SET_STATIC_VERTEX_SHADER_COMBO( SEAMLESS_DETAIL, bSeamlessDetail );
-					SET_STATIC_VERTEX_SHADER_COMBO( SEPARATE_DETAIL_UVS, IsBoolSet( info.m_nSeparateDetailUVs, params ) );
+					SET_STATIC_VERTEX_SHADER_COMBO( SEAMLESS_BASE, bUseSeamlessBase );
+					SET_STATIC_VERTEX_SHADER_COMBO( SEAMLESS_DETAIL, bUseSeamlessDetail );
+					SET_STATIC_VERTEX_SHADER_COMBO( SEPARATE_DETAIL_UVS, bUseSeparateDetailUVs );
 					SET_STATIC_VERTEX_SHADER_COMBO( DECAL, bIsDecal );
-					SET_STATIC_VERTEX_SHADER_COMBO( DONT_GAMMA_CONVERT_VERTEX_COLOR, bSRGBWrite ? 0 : 1 );
+					SET_STATIC_VERTEX_SHADER_COMBO( DONT_GAMMA_CONVERT_VERTEX_COLOR, (! bSRGBWrite ) && ( bHasVertexColor || bHasVertexAlpha ) );
 					SET_STATIC_VERTEX_SHADER( vertexlit_and_unlit_generic_vs30 );
 
 					DECLARE_STATIC_PIXEL_SHADER( vertexlit_and_unlit_generic_ps30 );
-					SET_STATIC_PIXEL_SHADER_COMBO( SELFILLUM_ENVMAPMASK_ALPHA, ( hasSelfIllumInEnvMapMask && ( bHasEnvmapMask ) ) );
-					SET_STATIC_PIXEL_SHADER_COMBO( CUBEMAP,  bHasEnvmap );
-					SET_STATIC_PIXEL_SHADER_COMBO( CUBEMAP_SPHERE_LEGACY,  bHasLegacyEnvSphereMap );
+					SET_STATIC_PIXEL_SHADER_COMBO( SELFILLUM_ENVMAPMASK_ALPHA, bUseSelfIllumEnvmapMaskAlpha );
+					SET_STATIC_PIXEL_SHADER_COMBO( CUBEMAP,  bUseEnvmap );
+					SET_STATIC_PIXEL_SHADER_COMBO( CUBEMAP_SPHERE_LEGACY,  bUseLegacyEnvSphereMap );
 					SET_STATIC_PIXEL_SHADER_COMBO( DIFFUSELIGHTING,  hasDiffuseLighting );
-					SET_STATIC_PIXEL_SHADER_COMBO( ENVMAPMASK,  bHasEnvmapMask );
-					SET_STATIC_PIXEL_SHADER_COMBO( BASEALPHAENVMAPMASK,  hasBaseAlphaEnvmapMask );
-					SET_STATIC_PIXEL_SHADER_COMBO( SELFILLUM,  bHasSelfIllum );
+					SET_STATIC_PIXEL_SHADER_COMBO( ENVMAPMASK,  bUseEnvmapMask );
+					SET_STATIC_PIXEL_SHADER_COMBO( BASEALPHAENVMAPMASK,  bUseBaseAlphaEnvmapMask );
+					SET_STATIC_PIXEL_SHADER_COMBO( SELFILLUM,  bUseSelfIllum );
 					SET_STATIC_PIXEL_SHADER_COMBO( VERTEXCOLOR,  bHasVertexColor );
 					SET_STATIC_PIXEL_SHADER_COMBO( FLASHLIGHT,  bHasFlashlight );
 					SET_STATIC_PIXEL_SHADER_COMBO( DETAILTEXTURE,  bHasDetailTexture );
 					SET_STATIC_PIXEL_SHADER_COMBO( DETAIL_BLEND_MODE, nDetailBlendMode );
-					SET_STATIC_PIXEL_SHADER_COMBO( SEAMLESS_BASE, bSeamlessBase );
-					SET_STATIC_PIXEL_SHADER_COMBO( SEAMLESS_DETAIL, bSeamlessDetail );
-					SET_STATIC_PIXEL_SHADER_COMBO( DISTANCEALPHA, bDistanceAlpha );
+					SET_STATIC_PIXEL_SHADER_COMBO( SEAMLESS_BASE, bUseSeamlessBase );
+					SET_STATIC_PIXEL_SHADER_COMBO( SEAMLESS_DETAIL, bUseSeamlessDetail );
+					SET_STATIC_PIXEL_SHADER_COMBO( DISTANCEALPHA, bUseDistanceAlpha );
 					SET_STATIC_PIXEL_SHADER_COMBO( DISTANCEALPHAFROMDETAIL, bDistanceAlphaFromDetail );
 					SET_STATIC_PIXEL_SHADER_COMBO( SOFT_MASK, bSoftMask );
 					SET_STATIC_PIXEL_SHADER_COMBO( OUTLINE, bOutline );
 					SET_STATIC_PIXEL_SHADER_COMBO( OUTER_GLOW, bGlow );
 					SET_STATIC_PIXEL_SHADER_COMBO( FLASHLIGHTDEPTHFILTERMODE, nShadowFilterMode );
 					SET_STATIC_PIXEL_SHADER_COMBO( DEPTHBLEND, bDoDepthBlend );
-					SET_STATIC_PIXEL_SHADER_COMBO( BLENDTINTBYBASEALPHA, bBlendTintByBaseAlpha );
+					SET_STATIC_PIXEL_SHADER_COMBO( BLENDTINTBYBASEALPHA, bUseBlendTint );
 					SET_STATIC_PIXEL_SHADER( vertexlit_and_unlit_generic_ps30 );
 				}
 #endif
@@ -1164,6 +1249,94 @@ static void DrawVertexLitGeneric_DX9_Internal( CBaseVSShader *pShader, IMaterial
 		if ( bHasEnvmap )
 		{
 			DynamicCmdsOut.BindTexture( pShader, SHADER_SAMPLER1, info.m_nEnvmap, info.m_nEnvmapFrame );
+
+			float flEnvTintScale = 1.0f;
+
+			// Guard against 8-bit LDR cubemap fallbacks (e.g. DXT5/BGRA8) getting multiplied by ENV_MAP_SCALE=16 in HDR_TYPE_INTEGER.
+			if ( g_pHardwareConfig->GetHDRType() == HDR_TYPE_INTEGER )
+			{
+				ITexture *pEnvmapTex = params[info.m_nEnvmap]->GetTextureValue();
+				if ( pEnvmapTex )
+				{
+					ImageFormat envFmt = pEnvmapTex->GetImageFormat();
+					bool bIsHDRCubemap = ( envFmt == IMAGE_FORMAT_RGBA16161616F ||
+										   envFmt == IMAGE_FORMAT_RGBA16161616 );
+					if ( !bIsHDRCubemap )
+					{
+						flEnvTintScale *= ( 1.0f / 16.0f );
+					}
+				}
+			}
+
+			// CS:GO $envmapmaskintintmasktexture on bumped materials (e.g. dust_windows_01):
+			// vertexlit_and_unlit_generic_bump_ps2x lacks a separate envmapmask sampler, so modulate envmap tint
+			// by the tint mask texture's average luminance instead of reflecting at full 100% intensity.
+			bool bHasEnvmapMaskDyn = ( info.m_nEnvmapMask != -1 ) && params[info.m_nEnvmapMask]->IsTexture();
+			bool bHasNormalMapAlphaMaskDyn = IS_FLAG_SET( MATERIAL_VAR_NORMALMAPALPHAENVMAPMASK );
+			bool bHasBaseAlphaMaskDyn = IS_FLAG_SET( MATERIAL_VAR_BASEALPHAENVMAPMASK );
+			if ( bHasBump && !bHasEnvmapMaskDyn && !bHasNormalMapAlphaMaskDyn && !bHasBaseAlphaMaskDyn &&
+				 ( info.m_nEnvmapMaskInTintMaskTexture != -1 ) && params[info.m_nEnvmapMaskInTintMaskTexture]->GetIntValue() != 0 )
+			{
+				float flMaskScale = 0.22f;
+				if ( ( info.m_nTintMaskTexture != -1 ) && params[info.m_nTintMaskTexture]->IsTexture() )
+				{
+					ITexture *pTintTex = params[info.m_nTintMaskTexture]->GetTextureValue();
+					if ( pTintTex )
+					{
+						float flSumLum = 0.0f;
+						static const float kCoords[4][2] = { { 0.25f, 0.25f }, { 0.75f, 0.25f }, { 0.25f, 0.75f }, { 0.75f, 0.75f } };
+						for ( int k = 0; k < 4; ++k )
+						{
+							float c[3] = { 0.0f, 0.0f, 0.0f };
+							pTintTex->GetLowResColorSample( kCoords[k][0], kCoords[k][1], c );
+							flSumLum += 0.299f * c[0] + 0.587f * c[1] + 0.114f * c[2];
+						}
+						float flAvgLum = flSumLum * 0.25f;
+						if ( flAvgLum > 0.001f )
+						{
+							flMaskScale = clamp( flAvgLum, 0.05f, 0.5f );
+						}
+					}
+				}
+				flEnvTintScale *= flMaskScale;
+			}
+
+			// CS:GO $envmaplightscale / $envmaplightscaleminmax: dynamically scale c0 (envmapTint) by local ambient cube luminance
+			if ( ( info.m_nEnvmapLightScale != -1 ) && params[info.m_nEnvmapLightScale]->IsDefined() )
+			{
+				float flEnvmapLightScale = params[info.m_nEnvmapLightScale]->GetFloatValue();
+				if ( flEnvmapLightScale > 0.0f )
+				{
+					float flMin = 0.0f, flMax = 1.0f;
+					if ( ( info.m_nEnvmapLightScaleMinMax != -1 ) && params[info.m_nEnvmapLightScaleMinMax]->IsDefined() )
+					{
+						const float *pMinMax = params[info.m_nEnvmapLightScaleMinMax]->GetVecValue();
+						flMin = pMinMax[0];
+						flMax = pMinMax[1];
+					}
+					float flLum = pShaderAPI->GetAmbientLightCubeLuminance();
+					float flScale = Lerp( clamp( flEnvmapLightScale, 0.0f, 1.0f ), 1.0f, clamp( flLum, flMin, flMax ) );
+					flEnvTintScale *= flScale;
+				}
+			}
+
+			if ( fabsf( flEnvTintScale - 1.0f ) > 1e-4f )
+			{
+				if ( g_pConfig->bShowSpecular && mat_fullbright.GetInt() != 2 )
+				{
+					float color[4] = { 1.0f, 1.0f, 1.0f, fTintReplaceFactor };
+					if ( info.m_nEnvmapTint != -1 )
+						params[info.m_nEnvmapTint]->GetLinearVecValue( color, 3 );
+					color[0] *= flEnvTintScale;
+					color[1] *= flEnvTintScale;
+					color[2] *= flEnvTintScale;
+					DynamicCmdsOut.SetPixelShaderConstant( 0, color );
+				}
+				else
+				{
+					DynamicCmdsOut.SetPixelShaderConstant4( 0, 0.0f, 0.0f, 0.0f, fTintReplaceFactor );
+				}
+			}
 		}
 
 		bool bFlashlightShadows = false;
@@ -1215,6 +1388,8 @@ static void DrawVertexLitGeneric_DX9_Internal( CBaseVSShader *pShader, IMaterial
 
 		if ( bHasBump || bHasDiffuseWarp )
 		{
+			int nBumpStaticLight = ( bVertexLitGeneric && !bHasFlashlight && lightState.m_bStaticLightVertex )
+				? ( lightState.m_bStaticLightVertex3 ? 2 : 1 ) : 0;
 #ifndef _X360
 			if ( !g_pHardwareConfig->HasFastVertexTextures() )
 #endif
@@ -1226,6 +1401,7 @@ static void DrawVertexLitGeneric_DX9_Internal( CBaseVSShader *pShader, IMaterial
 				SET_DYNAMIC_VERTEX_SHADER_COMBO( SKINNING,  numBones > 0 );
 				SET_DYNAMIC_VERTEX_SHADER_COMBO( COMPRESSED_VERTS, (int)vertexCompression );
 				SET_DYNAMIC_VERTEX_SHADER_COMBO( NUM_LIGHTS, bUseStaticControlFlow ? 0 : lightState.m_nNumLights );
+				SET_DYNAMIC_VERTEX_SHADER_COMBO( STATIC_LIGHT, nBumpStaticLight );
 				SET_DYNAMIC_VERTEX_SHADER_CMD( DynamicCmdsOut, vertexlit_and_unlit_generic_bump_vs20 );
 
 				// Bind ps_2_b shader so we can get shadow mapping...
@@ -1235,7 +1411,7 @@ static void DrawVertexLitGeneric_DX9_Internal( CBaseVSShader *pShader, IMaterial
 					SET_DYNAMIC_PIXEL_SHADER_COMBO( NUM_LIGHTS, lightState.m_nNumLights );
 					SET_DYNAMIC_PIXEL_SHADER_COMBO( AMBIENT_LIGHT, lightState.m_bAmbientLight ? 1 : 0 );
 					SET_DYNAMIC_PIXEL_SHADER_COMBO( FLASHLIGHTSHADOWS, bFlashlightShadows );
-//					SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo() );
+					SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo1( true ) );
 					SET_DYNAMIC_PIXEL_SHADER_CMD( DynamicCmdsOut, vertexlit_and_unlit_generic_bump_ps20b );
 				}
 				else
@@ -1258,13 +1434,14 @@ static void DrawVertexLitGeneric_DX9_Internal( CBaseVSShader *pShader, IMaterial
 				SET_DYNAMIC_VERTEX_SHADER_COMBO( SKINNING,  numBones > 0 );
 				SET_DYNAMIC_VERTEX_SHADER_COMBO( MORPHING, pShaderAPI->IsHWMorphingEnabled() );
 				SET_DYNAMIC_VERTEX_SHADER_COMBO( COMPRESSED_VERTS, (int)vertexCompression );
+				SET_DYNAMIC_VERTEX_SHADER_COMBO( STATIC_LIGHT, nBumpStaticLight );
 				SET_DYNAMIC_VERTEX_SHADER( vertexlit_and_unlit_generic_bump_vs30 );
 
 				DECLARE_DYNAMIC_PIXEL_SHADER( vertexlit_and_unlit_generic_bump_ps30 );
 				SET_DYNAMIC_PIXEL_SHADER_COMBO( NUM_LIGHTS, lightState.m_nNumLights );
 				SET_DYNAMIC_PIXEL_SHADER_COMBO( AMBIENT_LIGHT, lightState.m_bAmbientLight ? 1 : 0 );
 				SET_DYNAMIC_PIXEL_SHADER_COMBO( FLASHLIGHTSHADOWS, bFlashlightShadows );
-//				SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo() );
+				SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo1( true ) );
 				SET_DYNAMIC_PIXEL_SHADER_CMD( DynamicCmdsOut, vertexlit_and_unlit_generic_bump_ps30 );
 
 				bool bUnusedTexCoords[3] = { false, false, !pShaderAPI->IsHWMorphingEnabled() || !bIsDecal };
@@ -1304,7 +1481,7 @@ static void DrawVertexLitGeneric_DX9_Internal( CBaseVSShader *pShader, IMaterial
 				{
 					DECLARE_DYNAMIC_PIXEL_SHADER( vertexlit_and_unlit_generic_ps20b );
 
-//					SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo() );
+					SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo1( true ) );
 					SET_DYNAMIC_PIXEL_SHADER_COMBO( FLASHLIGHTSHADOWS, bFlashlightShadows );
 					SET_DYNAMIC_PIXEL_SHADER_COMBO(
 						LIGHTING_PREVIEW,
@@ -1338,7 +1515,7 @@ static void DrawVertexLitGeneric_DX9_Internal( CBaseVSShader *pShader, IMaterial
 				SET_DYNAMIC_VERTEX_SHADER_CMD( DynamicCmdsOut, vertexlit_and_unlit_generic_vs30 );
 
 				DECLARE_DYNAMIC_PIXEL_SHADER( vertexlit_and_unlit_generic_ps30 );
-//				SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo() );
+				SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo1( true ) );
 				SET_DYNAMIC_PIXEL_SHADER_COMBO( FLASHLIGHTSHADOWS, bFlashlightShadows );
 				SET_DYNAMIC_PIXEL_SHADER_COMBO(	LIGHTING_PREVIEW,
 					pShaderAPI->GetIntRenderingParameter(INT_RENDERPARM_ENABLE_FIXED_LIGHTING) );

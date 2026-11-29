@@ -102,7 +102,16 @@ int main(int argc, char* argv[])
 	{
 		if (mode && (! both_arg))
 			continue;
-		
+
+#ifdef MAPBASE
+		if ( !pModule )
+		{
+			char filename[64];
+			Q_FileBase( argv[0], filename, sizeof( filename ) );
+			Q_snprintf( dllName, sizeof( dllName ), "%s_dll.dll", filename );
+			pModule = Sys_LoadModule( dllName );
+		}
+#endif
 
 		// If it didn't load the module above, then use the 
 		if ( !pModule )

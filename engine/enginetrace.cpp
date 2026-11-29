@@ -858,14 +858,22 @@ bool CEngineTrace::ClipRayToVPhysics( const Ray_t &ray, unsigned int fMask, ICol
 	if ( pStudioHdr )
 	{
 		CStudioConvexInfo studioConvex( pStudioHdr );
-		vcollide_t *pCollide = g_pMDLCache->GetVCollide( pModel->studio );
-		if ( pCollide && pCollide->solidCount )
+		CPhysCollide *pPhysCollide = StaticPropMgr()->GetStaticPropCollide( pEntity->GetEntityHandle() );
+		if ( !pPhysCollide )
+		{
+			vcollide_t *pCollide = g_pMDLCache->GetVCollide( pModel->studio );
+			if ( pCollide && pCollide->solidCount )
+			{
+				pPhysCollide = pCollide->solids[0];
+			}
+		}
+		if ( pPhysCollide )
 		{
 			physcollision->TraceBox( 
 				ray,
 				fMask,
 				&studioConvex,
-				pCollide->solids[0], // UNDONE: Support other solid indices?!?!?!? (forced zero)
+				pPhysCollide, // UNDONE: Support other solid indices?!?!?!? (forced zero)
 				pEntity->GetCollisionOrigin(), 
 				pEntity->GetCollisionAngles(), 
 				pTrace );

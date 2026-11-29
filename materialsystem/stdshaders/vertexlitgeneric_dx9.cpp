@@ -14,6 +14,9 @@
 #include "weapon_sheen_pass_helper.h"
 
 
+DEFINE_FALLBACK_SHADER( Character, VertexLitGeneric )
+DEFINE_FALLBACK_SHADER( CustomCharacter, VertexLitGeneric )
+
 BEGIN_VS_SHADER( VertexLitGeneric, "Help for VertexLitGeneric" )
 	BEGIN_SHADER_PARAMS
 		SHADER_PARAM( ALBEDO, SHADER_PARAM_TYPE_TEXTURE, "shadertest/BaseTexture", "albedo (Base texture with no baked lighting)" )
@@ -134,6 +137,17 @@ BEGIN_VS_SHADER( VertexLitGeneric, "Help for VertexLitGeneric" )
 
 		SHADER_PARAM( BLENDTINTBYBASEALPHA, SHADER_PARAM_TYPE_BOOL, "0", "Use the base alpha to blend in the $color modulation")
 		SHADER_PARAM( BLENDTINTCOLOROVERBASE, SHADER_PARAM_TYPE_FLOAT, "0", "blend between tint acting as a multiplication versus a replace" )
+
+		// CS:GO / newer Source branch prop shader parameters
+		SHADER_PARAM( ENVMAPLIGHTSCALE, SHADER_PARAM_TYPE_FLOAT, "0.0", "How much ambient lighting scales envmap reflections (CS:GO)" )
+		SHADER_PARAM( ENVMAPLIGHTSCALEMINMAX, SHADER_PARAM_TYPE_VEC2, "[0.0 1.0]", "Min/max ambient luminance clamp for $envmaplightscale (CS:GO)" )
+		SHADER_PARAM( ENVMAPFRESNELMINMAXEXP, SHADER_PARAM_TYPE_VEC3, "[0.0 1.0 2.0]", "Min/max/exp for envmap fresnel (CS:GO)" )
+		SHADER_PARAM( PHONGDISABLEHALFLAMBERT, SHADER_PARAM_TYPE_BOOL, "0", "Disable half-lambert diffuse wrap on phong materials (CS:GO)" )
+		SHADER_PARAM( DECALTEXTURE, SHADER_PARAM_TYPE_TEXTURE, "", "Secondary UV decal texture (CS:GO)" )
+		SHADER_PARAM( DECALBLENDMODE, SHADER_PARAM_TYPE_INTEGER, "0", "Secondary decal blend mode (CS:GO)" )
+		SHADER_PARAM( TINTMASKTEXTURE, SHADER_PARAM_TYPE_TEXTURE, "", "Tint mask texture (CS:GO)" )
+		SHADER_PARAM( ENVMAPMASKINTINTMASKTEXTURE, SHADER_PARAM_TYPE_BOOL, "0", "Use tint mask texture as envmap mask (CS:GO)" )
+		SHADER_PARAM( AMBIENTOCCLUSION, SHADER_PARAM_TYPE_FLOAT, "1.0", "Ambient occlusion strength (CS:GO)" )
 	END_SHADER_PARAMS
 
 	void SetupVars( VertexLitGeneric_DX9_Vars_t& info )
@@ -209,6 +223,16 @@ BEGIN_VS_SHADER( VertexLitGeneric, "Help for VertexLitGeneric" )
 		info.m_nSelfIllumMask = SELFILLUMMASK;
 		info.m_nBlendTintByBaseAlpha = BLENDTINTBYBASEALPHA;
 		info.m_nTintReplacesBaseColor = BLENDTINTCOLOROVERBASE;
+
+		info.m_nEnvmapLightScale = ENVMAPLIGHTSCALE;
+		info.m_nEnvmapLightScaleMinMax = ENVMAPLIGHTSCALEMINMAX;
+		info.m_nEnvmapFresnelMinMaxExp = ENVMAPFRESNELMINMAXEXP;
+		info.m_nPhongDisableHalfLambert = PHONGDISABLEHALFLAMBERT;
+		info.m_nDecalTexture = DECALTEXTURE;
+		info.m_nDecalBlendMode = DECALBLENDMODE;
+		info.m_nTintMaskTexture = TINTMASKTEXTURE;
+		info.m_nEnvmapMaskInTintMaskTexture = ENVMAPMASKINTINTMASKTEXTURE;
+		info.m_nAmbientOcclusion = AMBIENTOCCLUSION;
 	}
 
 	// Cloak Pass

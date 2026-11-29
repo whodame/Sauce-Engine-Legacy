@@ -1620,9 +1620,8 @@ bool IsValidSDKBinPath( CUtlVector< char* > &outStrings, int *pError )
 		return false;
 	}
 
-	long curTime;
-	VCRHook_Time( &curTime );
-	int nSecondsSinceLastSteamAccess = curTime - results.st_mtime;
+	time_t curTime = time( NULL );
+	int nSecondsSinceLastSteamAccess = (int)( curTime - results.st_mtime );
 	int nSecondsPerDay = 60 * 60 * 24;
 	int nMaxDaysUnaccessed = 10;
 	if ( nSecondsSinceLastSteamAccess > nSecondsPerDay*nMaxDaysUnaccessed )

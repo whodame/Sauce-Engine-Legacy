@@ -27,6 +27,9 @@
 #include "npc_combine.h"
 #include "rumble_shared.h"
 #include "gamestats.h"
+#ifdef MAPBASE
+#include "npc_playercompanion.h"
+#endif
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -102,9 +105,55 @@ acttable_t	CWeaponAR2::m_acttable[] =
 	{ ACT_RELOAD_LOW,				ACT_RELOAD_SMG1_LOW,			false },
 	{ ACT_GESTURE_RELOAD,			ACT_GESTURE_RELOAD_SMG1,		true },
 //	{ ACT_RANGE_ATTACK2, ACT_RANGE_ATTACK_AR2_GRENADE, true },
+
+#if EXPANDED_HL2_WEAPON_ACTIVITIES
+	{ ACT_ARM,						ACT_ARM_RIFLE,					false },
+	{ ACT_DISARM,					ACT_DISARM_RIFLE,				false },
+#endif
+
+#if EXPANDED_HL2_COVER_ACTIVITIES
+	{ ACT_RANGE_AIM_MED,			ACT_RANGE_AIM_AR2_MED,			false },
+	{ ACT_RANGE_ATTACK1_MED,		ACT_RANGE_ATTACK_AR2_MED,		false },
+
+	{ ACT_COVER_WALL_R,				ACT_COVER_WALL_R_RIFLE,			false },
+	{ ACT_COVER_WALL_L,				ACT_COVER_WALL_L_RIFLE,			false },
+	{ ACT_COVER_WALL_LOW_R,			ACT_COVER_WALL_LOW_R_RIFLE,		false },
+	{ ACT_COVER_WALL_LOW_L,			ACT_COVER_WALL_LOW_L_RIFLE,		false },
+#endif
+
+#ifdef MAPBASE
+	// HL2:DM activities (for third-person animations in SP)
+	{ ACT_HL2MP_IDLE,					ACT_HL2MP_IDLE_AR2,                    false },
+	{ ACT_HL2MP_RUN,					ACT_HL2MP_RUN_AR2,                    false },
+	{ ACT_HL2MP_IDLE_CROUCH,			ACT_HL2MP_IDLE_CROUCH_AR2,            false },
+	{ ACT_HL2MP_WALK_CROUCH,			ACT_HL2MP_WALK_CROUCH_AR2,            false },
+	{ ACT_HL2MP_GESTURE_RANGE_ATTACK,	ACT_HL2MP_GESTURE_RANGE_ATTACK_AR2,    false },
+	{ ACT_HL2MP_GESTURE_RELOAD,			ACT_HL2MP_GESTURE_RELOAD_AR2,        false },
+	{ ACT_HL2MP_JUMP,					ACT_HL2MP_JUMP_AR2,                    false },
+#if EXPANDED_HL2DM_ACTIVITIES
+	{ ACT_HL2MP_WALK,					ACT_HL2MP_WALK_AR2,						false },
+	{ ACT_HL2MP_GESTURE_RANGE_ATTACK2,	ACT_HL2MP_GESTURE_RANGE_ATTACK2_AR2,	false },
+#endif
+#endif
 };
 
 IMPLEMENT_ACTTABLE(CWeaponAR2);
+
+struct CAR2ActtableAccess : public CWeaponAR2
+{
+	static acttable_t *GetTable() { return m_acttable; }
+	static int GetCount() { return ARRAYSIZE( m_acttable ); }
+};
+
+acttable_t *GetAR2Acttable()
+{
+	return CAR2ActtableAccess::GetTable();
+}
+
+int GetAR2ActtableCount()
+{
+	return CAR2ActtableAccess::GetCount();
+}
 
 CWeaponAR2::CWeaponAR2( )
 {
@@ -285,6 +334,9 @@ void CWeaponAR2::SecondaryAttack( void )
 	if( pPlayer )
 	{
 		pPlayer->RumbleEffect(RUMBLE_AR2_ALT_FIRE, 0, RUMBLE_FLAG_RESTART );
+#ifdef MAPBASE
+		pPlayer->SetAnimation( PLAYER_ATTACK2 );
+#endif
 	}
 
 	SendWeaponAnim( ACT_VM_FIDGET );
@@ -382,6 +434,10 @@ void CWeaponAR2::FireNPCSecondaryAttack( CBaseCombatCharacter *pOperator, bool b
 		
 		Vector vecTarget;
 
+#ifdef MAPBASE
+		// It's shared across all NPCs now that it's available on more than just soldiers on more than just the AR2.
+		vecTarget = pNPC->GetAltFireTarget();
+#else
 		CNPC_Combine *pSoldier = dynamic_cast<CNPC_Combine *>( pNPC );
 		if ( pSoldier )
 		{
@@ -389,6 +445,13 @@ void CWeaponAR2::FireNPCSecondaryAttack( CBaseCombatCharacter *pOperator, bool b
 			// Therefore, we must ask them specifically what direction they are shooting.
 			vecTarget = pSoldier->GetAltFireTarget();
 		}
+#ifdef MAPBASE
+		else if ( CNPC_PlayerCompanion *pCompanion = dynamic_cast<CNPC_PlayerCompanion *>( pNPC ) )
+		{
+			// Companions can use energy balls now. Isn't that lovely?
+			vecTarget = pCompanion->GetAltFireTarget();
+		}
+#endif
 		else
 		{
 			// All other users of the AR2 alt-fire shoot directly at their enemy.
@@ -397,6 +460,7 @@ void CWeaponAR2::FireNPCSecondaryAttack( CBaseCombatCharacter *pOperator, bool b
 				
 			vecTarget = pNPC->GetEnemy()->BodyTarget( vecSrc );
 		}
+#endif
 
 		vecAiming = vecTarget - vecSrc;
 		VectorNormalize( vecAiming );
@@ -412,12 +476,25 @@ void CWeaponAR2::FireNPCSecondaryAttack( CBaseCombatCharacter *pOperator, bool b
 	Vector vecVelocity = vecAiming * 1000.0f;
 
 	// Fire the combine ball
+#ifdef MAPBASE
+	CBaseEntity *pBall = CreateCombineBall(	vecSrc, 
+		vecVelocity, 
+		flRadius, 
+		sk_weapon_ar2_alt_fire_mass.GetFloat(),
+		flDuration,
+		pNPC );
+
+	variant_t var;
+	var.SetEntity(pBall);
+	pNPC->FireNamedOutput("OnThrowGrenade", var, pBall, pNPC);
+#else
 	CreateCombineBall(	vecSrc, 
 		vecVelocity, 
 		flRadius, 
 		sk_weapon_ar2_alt_fire_mass.GetFloat(),
 		flDuration,
 		pNPC );
+#endif
 }
 
 //-----------------------------------------------------------------------------

@@ -14,12 +14,16 @@
 #include "tier1/callqueue.h"
 #include "colorcorrectionmgr.h"
 #include "view_scene.h"
+#include "viewpostprocess.h"
+#include "iviewrender.h"
 #include "c_world.h"
 #include "bitmap/tgawriter.h"
 #include "filesystem.h"
 #include "tier0/vprof.h"
 
 #include "proxyentity.h"
+#include "functionproxy.h"
+#include "sourcevr/isourcevirtualreality.h"
 
 //-----------------------------------------------------------------------------
 // Globals
@@ -33,6 +37,23 @@ float g_flCustomAutoExposureMin = 0;
 float g_flCustomAutoExposureMax = 0;
 float g_flCustomBloomScale = 0.0f;
 float g_flCustomBloomScaleMinimum = 0.0f;
+bool g_bUseCustomTonemapPercentTarget = false;
+bool g_bUseCustomTonemapPercentBrightPixels = false;
+bool g_bUseCustomTonemapMinAvgLum = false;
+bool g_bUseCustomTonemapRate = false;
+float g_flCustomTonemapPercentTarget = 60.0f;
+float g_flCustomTonemapPercentBrightPixels = 2.0f;
+float g_flCustomTonemapMinAvgLum = 3.0f;
+float g_flCustomTonemapRate = 1.0f;
+
+// Mapmaker-controlled depth of field (env_dof_controller)
+bool  g_bDOFEnabled = false;
+float g_flDOFNearBlurDepth = 20.0f;
+float g_flDOFNearFocusDepth = 100.0f;
+float g_flDOFFarFocusDepth = 250.0f;
+float g_flDOFFarBlurDepth = 1000.0f;
+float g_flDOFNearBlurRadius = 0.0f;
+float g_flDOFFarBlurRadius = 10.0f;
 
 bool g_bFlashlightIsOn = false;
 
@@ -676,27 +697,31 @@ float CLuminanceHistogramSystem::GetTargetTonemapScalar( bool bGetIdealTargetFor
 {
 	if ( mat_tonemap_algorithm.GetInt() == 1 ) // New algorithm
 	{
+		float flPercentTarget = g_bUseCustomTonemapPercentTarget ? g_flCustomTonemapPercentTarget : mat_tonemap_percent_target.GetFloat();
+		float flPercentBrightPixels = g_bUseCustomTonemapPercentBrightPixels ? g_flCustomTonemapPercentBrightPixels : mat_tonemap_percent_bright_pixels.GetFloat();
+		float flMinAvgLum = g_bUseCustomTonemapMinAvgLum ? g_flCustomTonemapMinAvgLum : mat_tonemap_min_avglum.GetFloat();
+
 		float flPercentLocationOfTarget;
 		if ( bGetIdealTargetForDebugMode == true)
-			flPercentLocationOfTarget = FindLocationOfPercentBrightPixels( mat_tonemap_percent_bright_pixels.GetFloat() ); // Don't pass in the second arg so the scalar doesn't snap to a bin
+			flPercentLocationOfTarget = FindLocationOfPercentBrightPixels( flPercentBrightPixels ); // Don't pass in the second arg so the scalar doesn't snap to a bin
 		else
-			flPercentLocationOfTarget = FindLocationOfPercentBrightPixels( mat_tonemap_percent_bright_pixels.GetFloat(), mat_tonemap_percent_target.GetFloat() );
+			flPercentLocationOfTarget = FindLocationOfPercentBrightPixels( flPercentBrightPixels, flPercentTarget );
 		if ( flPercentLocationOfTarget < 0.0f ) // This is the return error code
 		{
-			flPercentLocationOfTarget = mat_tonemap_percent_target.GetFloat() / 100.0f; // Pretend we're at the target
+			flPercentLocationOfTarget = flPercentTarget / 100.0f; // Pretend we're at the target
 		}
 
 		// Make sure this is > 0.0f
 		flPercentLocationOfTarget = MAX( 0.0001f, flPercentLocationOfTarget );
 
 		// Compute target scalar
-		float flTargetScalar = ( mat_tonemap_percent_target.GetFloat() / 100.0f ) / flPercentLocationOfTarget;
+		float flTargetScalar = ( flPercentTarget / 100.0f ) / flPercentLocationOfTarget;
 
 		// Compute secondary target scalar
 		float flAverageLuminanceLocation = FindLocationOfPercentBrightPixels( 50.0f );
 		if ( flAverageLuminanceLocation > 0.0f )
 		{
-			float flTargetScalar2 = ( mat_tonemap_min_avglum.GetFloat() / 100.0f ) / flAverageLuminanceLocation;
+			float flTargetScalar2 = ( flMinAvgLum / 100.0f ) / flAverageLuminanceLocation;
 
 			// Only override it if it's trying to brighten the image more than the primary algorithm
 			if ( flTargetScalar2 > flTargetScalar )
@@ -839,7 +864,7 @@ void CLuminanceHistogramSystem::UpdateLuminanceRanges( void )
 		{
 			if ( strlen( engine->GetGameDirectory() ) >= strlen( sModsForOriginalAlgorithm[i] ) )
 			{
-				if ( stricmp( &( engine->GetGameDirectory()[strlen( engine->GetGameDirectory() ) - strlen( sModsForOriginalAlgorithm[i] )] ), sModsForOriginalAlgorithm[i] ) == 0 )
+				if ( V_stricmp( &( engine->GetGameDirectory()[strlen( engine->GetGameDirectory() ) - strlen( sModsForOriginalAlgorithm[i] )] ), sModsForOriginalAlgorithm[i] ) == 0 )
 				{
 					mat_tonemap_algorithm.SetValue( 0 ); // Original algorithm
 					s_nCurrentBucketAlgorithm = mat_tonemap_algorithm.GetInt();
@@ -1113,6 +1138,31 @@ void CLuminanceHistogramSystem::DisplayHistogram( void )
 	pRenderContext->PopRenderTargetAndViewport();
 }
 
+// Local post-process parameters controlled by postprocess_controller
+static PostProcessParameters_t s_LocalPostProcessParameters;
+static Vector4D s_viewFadeColor( 0.0f, 0.0f, 0.0f, 0.0f );
+static bool s_bViewFadeModulate = false;
+static bool s_bOverridePostProcessParams = false;
+
+void SetPostProcessParams( const PostProcessParameters_t *pPostProcessParameters )
+{
+	if ( !s_bOverridePostProcessParams && pPostProcessParameters )
+		s_LocalPostProcessParameters = *pPostProcessParameters;
+}
+
+void SetPostProcessParams( const PostProcessParameters_t *pPostProcessParameters, bool bOverride )
+{
+	s_bOverridePostProcessParams = bOverride;
+	if ( pPostProcessParameters )
+		s_LocalPostProcessParameters = *pPostProcessParameters;
+}
+
+void SetViewFadeParams( byte r, byte g, byte b, byte a, bool bModulate )
+{
+	s_viewFadeColor.Init( float( r ) / 255.0f, float( g ) / 255.0f, float( b ) / 255.0f, float( a ) / 255.0f );
+	s_bViewFadeModulate = bModulate;
+}
+
 
 static CLuminanceHistogramSystem g_HDR_HistogramSystem;
 
@@ -1194,6 +1244,9 @@ static ConVar mat_software_aa_blur_one_pixel_lines( "mat_software_aa_blur_one_pi
 static ConVar mat_software_aa_tap_offset( "mat_software_aa_tap_offset", "1.0", FCVAR_ARCHIVE, "Software AA - adjusts the displacement of the taps used by the software AA shader (default 1.0 - a lower value will make the image sharper, higher will make it blurrier)" );
 static ConVar mat_software_aa_debug( "mat_software_aa_debug", "0", FCVAR_NONE, "Software AA debug mode: (0 - off), (1 - show number of 'unlike' samples: 0->black, 1->red, 2->green, 3->blue), (2 - show anti-alias blend strength), (3 - show averaged 'unlike' colour)" );
 static ConVar mat_software_aa_strength_vgui( "mat_software_aa_strength_vgui", "-1.0", FCVAR_ARCHIVE, "Same as mat_software_aa_strength, but forced to this value when called by the post vgui AA pass." );
+static ConVar mat_grain_enable( "mat_grain_enable", "0", FCVAR_ARCHIVE, "Enable optional film grain post-process noise (0 - off by default, 1 - on)." );
+static ConVar mat_vignette_enable( "mat_vignette_enable", "0", FCVAR_ARCHIVE, "Enable optional camera edge vignette/dirt overlay (0 - off by default, 1 - on)." );
+static ConVar mat_local_contrast_enable( "mat_local_contrast_enable", "1", FCVAR_ARCHIVE, "Enable local contrast post-process." );
 
 class CEnginePostMaterialProxy : public CEntityMaterialProxy
 {
@@ -1213,6 +1266,19 @@ private:
 	IMaterialVar *m_pMaterialParam_ColCorrectNumLookups;
 	IMaterialVar *m_pMaterialParam_ColCorrectDefaultWeight;
 	IMaterialVar *m_pMaterialParam_ColCorrectLookupWeights;
+	IMaterialVar *m_pMaterialParam_LocalContrastStrength;
+	IMaterialVar *m_pMaterialParam_LocalContrastEdgeStrength;
+	IMaterialVar *m_pMaterialParam_VignetteStart;
+	IMaterialVar *m_pMaterialParam_VignetteEnd;
+	IMaterialVar *m_pMaterialParam_VignetteBlurEnable;
+	IMaterialVar *m_pMaterialParam_VignetteBlurStrength;
+	IMaterialVar *m_pMaterialParam_FadeToBlackStrength;
+	IMaterialVar *m_pMaterialParam_DepthBlurFocalDistance;
+	IMaterialVar *m_pMaterialParam_DepthBlurStrength;
+	IMaterialVar *m_pMaterialParam_ScreenBlurStrength;
+	IMaterialVar *m_pMaterialParam_FilmGrainStrength;
+	IMaterialVar *m_pMaterialParam_FadeType;
+	IMaterialVar *m_pMaterialParam_FadeColor;
 
 public:
 	static IMaterial * SetupEnginePostMaterial( const Vector4D & fullViewportBloomUVs, const Vector4D & fullViewportFBUVs, const Vector2D & destTexSize,
@@ -1242,6 +1308,19 @@ CEnginePostMaterialProxy::CEnginePostMaterialProxy()
 	m_pMaterialParam_ColCorrectNumLookups		= NULL;
 	m_pMaterialParam_ColCorrectDefaultWeight	= NULL;
 	m_pMaterialParam_ColCorrectLookupWeights	= NULL;
+	m_pMaterialParam_LocalContrastStrength		= NULL;
+	m_pMaterialParam_LocalContrastEdgeStrength	= NULL;
+	m_pMaterialParam_VignetteStart				= NULL;
+	m_pMaterialParam_VignetteEnd				= NULL;
+	m_pMaterialParam_VignetteBlurEnable			= NULL;
+	m_pMaterialParam_VignetteBlurStrength		= NULL;
+	m_pMaterialParam_FadeToBlackStrength		= NULL;
+	m_pMaterialParam_DepthBlurFocalDistance		= NULL;
+	m_pMaterialParam_DepthBlurStrength			= NULL;
+	m_pMaterialParam_ScreenBlurStrength			= NULL;
+	m_pMaterialParam_FilmGrainStrength			= NULL;
+	m_pMaterialParam_FadeType					= NULL;
+	m_pMaterialParam_FadeColor					= NULL;
 }
 
 CEnginePostMaterialProxy::~CEnginePostMaterialProxy()
@@ -1261,6 +1340,19 @@ bool CEnginePostMaterialProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues
 	m_pMaterialParam_ColCorrectNumLookups = pMaterial->FindVar( "$colCorrect_NumLookups", &bFoundVar, false );
 	m_pMaterialParam_ColCorrectDefaultWeight = pMaterial->FindVar( "$colCorrect_DefaultWeight", &bFoundVar, false );
 	m_pMaterialParam_ColCorrectLookupWeights = pMaterial->FindVar( "$colCorrect_LookupWeights", &bFoundVar, false );
+	m_pMaterialParam_LocalContrastStrength = pMaterial->FindVar( "$localContrastStrength", &bFoundVar, false );
+	m_pMaterialParam_LocalContrastEdgeStrength = pMaterial->FindVar( "$localContrastEdgeStrength", &bFoundVar, false );
+	m_pMaterialParam_VignetteStart = pMaterial->FindVar( "$vignetteStart", &bFoundVar, false );
+	m_pMaterialParam_VignetteEnd = pMaterial->FindVar( "$vignetteEnd", &bFoundVar, false );
+	m_pMaterialParam_VignetteBlurEnable = pMaterial->FindVar( "$vignetteBlurEnable", &bFoundVar, false );
+	m_pMaterialParam_VignetteBlurStrength = pMaterial->FindVar( "$vignetteBlurStrength", &bFoundVar, false );
+	m_pMaterialParam_FadeToBlackStrength = pMaterial->FindVar( "$fadeToBlackStrength", &bFoundVar, false );
+	m_pMaterialParam_DepthBlurFocalDistance = pMaterial->FindVar( "$depthBlurFocalDistance", &bFoundVar, false );
+	m_pMaterialParam_DepthBlurStrength = pMaterial->FindVar( "$depthBlurStrength", &bFoundVar, false );
+	m_pMaterialParam_ScreenBlurStrength = pMaterial->FindVar( "$screenBlurStrength", &bFoundVar, false );
+	m_pMaterialParam_FilmGrainStrength = pMaterial->FindVar( "$filmGrainStrength", &bFoundVar, false );
+	m_pMaterialParam_FadeType = pMaterial->FindVar( "$fadeType", &bFoundVar, false );
+	m_pMaterialParam_FadeColor = pMaterial->FindVar( "$fadeColor", &bFoundVar, false );
 
 	return true;
 }
@@ -1278,6 +1370,52 @@ void CEnginePostMaterialProxy::OnBind( C_BaseEntity *pEnt )
 
 	if ( m_pMaterialParam_BloomEnable )
 		m_pMaterialParam_BloomEnable->SetIntValue( s_PostBloomEnable );
+
+	const bool bVignetteEnabled = mat_vignette_enable.GetBool();
+	const bool bGrainEnabled = mat_grain_enable.GetBool();
+
+	if ( m_pMaterialParam_LocalContrastStrength )
+		m_pMaterialParam_LocalContrastStrength->SetFloatValue( s_LocalPostProcessParameters.m_flParameters[ PPPN_LOCAL_CONTRAST_STRENGTH ] );
+
+	if ( m_pMaterialParam_LocalContrastEdgeStrength )
+		m_pMaterialParam_LocalContrastEdgeStrength->SetFloatValue( bVignetteEnabled ? s_LocalPostProcessParameters.m_flParameters[ PPPN_LOCAL_CONTRAST_EDGE_STRENGTH ] : 0.0f );
+
+	if ( m_pMaterialParam_VignetteStart )
+		m_pMaterialParam_VignetteStart->SetFloatValue( s_LocalPostProcessParameters.m_flParameters[ PPPN_VIGNETTE_START ] );
+
+	if ( m_pMaterialParam_VignetteEnd )
+		m_pMaterialParam_VignetteEnd->SetFloatValue( s_LocalPostProcessParameters.m_flParameters[ PPPN_VIGNETTE_END ] );
+
+	if ( m_pMaterialParam_VignetteBlurEnable )
+		m_pMaterialParam_VignetteBlurEnable->SetIntValue( ( bVignetteEnabled && s_LocalPostProcessParameters.m_flParameters[ PPPN_VIGNETTE_BLUR_STRENGTH ] > 0.0f ) ? 1 : 0 );
+
+	if ( m_pMaterialParam_VignetteBlurStrength )
+		m_pMaterialParam_VignetteBlurStrength->SetFloatValue( bVignetteEnabled ? s_LocalPostProcessParameters.m_flParameters[ PPPN_VIGNETTE_BLUR_STRENGTH ] : 0.0f );
+
+	if ( m_pMaterialParam_FadeToBlackStrength )
+		m_pMaterialParam_FadeToBlackStrength->SetFloatValue( s_LocalPostProcessParameters.m_flParameters[ PPPN_FADE_TO_BLACK_STRENGTH ] );
+
+	if ( m_pMaterialParam_DepthBlurFocalDistance )
+		m_pMaterialParam_DepthBlurFocalDistance->SetFloatValue( s_LocalPostProcessParameters.m_flParameters[ PPPN_DEPTH_BLUR_FOCAL_DISTANCE ] );
+
+	if ( m_pMaterialParam_DepthBlurStrength )
+		m_pMaterialParam_DepthBlurStrength->SetFloatValue( s_LocalPostProcessParameters.m_flParameters[ PPPN_DEPTH_BLUR_STRENGTH ] );
+
+	if ( m_pMaterialParam_ScreenBlurStrength )
+		m_pMaterialParam_ScreenBlurStrength->SetFloatValue( s_LocalPostProcessParameters.m_flParameters[ PPPN_SCREEN_BLUR_STRENGTH ] );
+
+	if ( m_pMaterialParam_FilmGrainStrength )
+		m_pMaterialParam_FilmGrainStrength->SetFloatValue( bGrainEnabled ? s_LocalPostProcessParameters.m_flParameters[ PPPN_FILM_GRAIN_STRENGTH ] : 0.0f );
+
+	if ( m_pMaterialParam_FadeType )
+	{
+		int nFadeType = s_bViewFadeModulate ? 2 : 1;
+		nFadeType = ( s_viewFadeColor[3] > 0.0f ) ? nFadeType : 0;
+		m_pMaterialParam_FadeType->SetIntValue( nFadeType );
+	}
+
+	if ( m_pMaterialParam_FadeColor )
+		m_pMaterialParam_FadeColor->SetVecValue( s_viewFadeColor.Base(), 4 );
 }
 
 IMaterial *CEnginePostMaterialProxy::GetMaterial()
@@ -1373,6 +1511,33 @@ IMaterial * CEnginePostMaterialProxy::SetupEnginePostMaterial(	const Vector4D & 
 }
 
 EXPOSE_INTERFACE( CEnginePostMaterialProxy, IMaterialProxy, "engine_post" IMATERIAL_PROXY_INTERFACE_VERSION );
+class CEnginePostMaterialProxy_Pascal : public CEnginePostMaterialProxy {};
+EXPOSE_INTERFACE( CEnginePostMaterialProxy_Pascal, IMaterialProxy, "Engine_Post" IMATERIAL_PROXY_INTERFACE_VERSION );
+
+// CS:GO post-process pass proxy hooks (empty {} proxy blocks in CS:GO dev/*.vmt;
+// ConVar/convar proxy is unified in convarproxy.cpp)
+class CPostProcessNoOpProxy : public IMaterialProxy
+{
+public:
+	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues ) { return true; }
+	virtual void OnBind( void *pC_BaseEntity ) {}
+	virtual void Release( void ) { delete this; }
+	virtual IMaterial *GetMaterial() { return NULL; }
+};
+
+#define EXPOSE_POSTPROCESS_NOOP_PROXY( tag, name ) \
+	class CPostProcessNoOpProxy_##tag : public CPostProcessNoOpProxy {}; \
+	EXPOSE_INTERFACE( CPostProcessNoOpProxy_##tag, IMaterialProxy, name IMATERIAL_PROXY_INTERFACE_VERSION )
+
+EXPOSE_POSTPROCESS_NOOP_PROXY( BlurFilterX, "BlurFilterX" );
+EXPOSE_POSTPROCESS_NOOP_PROXY( blurfilterx, "blurfilterx" );
+EXPOSE_POSTPROCESS_NOOP_PROXY( BlurFilterY, "BlurFilterY" );
+EXPOSE_POSTPROCESS_NOOP_PROXY( blurfiltery, "blurfiltery" );
+EXPOSE_POSTPROCESS_NOOP_PROXY( BloomAdd, "BloomAdd" );
+EXPOSE_POSTPROCESS_NOOP_PROXY( bloomadd, "bloomadd" );
+EXPOSE_POSTPROCESS_NOOP_PROXY( downsample_non_hdr, "downsample_non_hdr" );
+EXPOSE_POSTPROCESS_NOOP_PROXY( no_pixel_write, "no_pixel_write" );
+EXPOSE_POSTPROCESS_NOOP_PROXY( lumcompare, "lumcompare" );
 
 
 static void DrawBloomDebugBoxes( IMatRenderContext *pRenderContext )
@@ -2704,7 +2869,7 @@ void DoImageSpaceMotionBlur( const CViewSetup &view, int x, int y, int w, int h 
 #ifdef CSS_PERF_TEST
 	return;
 #endif
-	if ( ( !mat_motion_blur_enabled.GetInt() ) || ( g_pMaterialSystemHardwareConfig->GetDXSupportLevel() < 90 ) )
+	if ( UseVR() || ( !mat_motion_blur_enabled.GetInt() ) || ( g_pMaterialSystemHardwareConfig->GetDXSupportLevel() < 90 ) )
 	{
 		return;
 	}
@@ -2961,6 +3126,14 @@ void DoImageSpaceMotionBlur( const CViewSetup &view, int x, int y, int w, int h 
 	//=============================================================================================//
 	// Render quad and let material proxy pick up the g_vMotionBlurValues[4] values just set above //
 	//=============================================================================================//
+	if ( fabsf( g_vMotionBlurValues[0] ) < 1e-4f &&
+		 fabsf( g_vMotionBlurValues[1] ) < 1e-4f &&
+		 fabsf( g_vMotionBlurValues[2] ) < 1e-4f &&
+		 fabsf( g_vMotionBlurValues[3] ) < 1e-4f )
+	{
+		return;
+	}
+
 	if ( true )
 	{
 		CMatRenderContextPtr pRenderContext( materials );
@@ -2982,18 +3155,177 @@ void DoImageSpaceMotionBlur( const CViewSetup &view, int x, int y, int w, int h 
 		//SetRenderTargetAndViewPort( dest_rt0 );
 		//pRenderContext->PopRenderTargetAndViewport();
 
-		if ( pMatMotionBlur != NULL )
+		if ( pMatMotionBlur != NULL && !pMatMotionBlur->IsErrorMaterial() )
 		{
-			pRenderContext->DrawScreenSpaceRectangle(
-				pMatMotionBlur,
-				0, 0, dest_width, dest_height,
-				0, 0, nSrcWidth-1, nSrcHeight-1,
-				nSrcWidth, nSrcHeight, GetClientWorldEntity()->GetClientRenderable() );
-
-			if ( g_bDumpRenderTargets )
+			bool bFoundBaseTex = false;
+			IMaterialVar *pBaseTexVar = pMatMotionBlur->FindVar( "$basetexture", &bFoundBaseTex, false );
+			if ( bFoundBaseTex && pBaseTexVar && pBaseTexVar->IsTexture() )
 			{
-				DumpTGAofRenderTarget( dest_width, dest_height, "MotionBlur" );
+				pRenderContext->DrawScreenSpaceRectangle(
+					pMatMotionBlur,
+					0, 0, dest_width, dest_height,
+					0, 0, nSrcWidth-1, nSrcHeight-1,
+					nSrcWidth, nSrcHeight, GetClientWorldEntity()->GetClientRenderable() );
+
+				if ( g_bDumpRenderTargets )
+				{
+					DumpTGAofRenderTarget( dest_width, dest_height, "MotionBlur" );
+				}
 			}
 		}
 	}
+}
+
+//=====================================================================================================================
+// Depth of field =====================================================================================================
+//=====================================================================================================================
+ConVar mat_dof_enabled( "mat_dof_enabled", "1" );
+ConVar mat_dof_override( "mat_dof_override", "0" );
+ConVar mat_dof_near_blur_depth( "mat_dof_near_blur_depth", "20.0" );
+ConVar mat_dof_near_focus_depth( "mat_dof_near_focus_depth", "100.0" );
+ConVar mat_dof_far_focus_depth( "mat_dof_far_focus_depth", "250.0" );
+ConVar mat_dof_far_blur_depth( "mat_dof_far_blur_depth", "1000.0" );
+ConVar mat_dof_near_blur_radius( "mat_dof_near_blur_radius", "0.0" );
+ConVar mat_dof_far_blur_radius( "mat_dof_far_blur_radius", "10.0" );
+ConVar mat_dof_quality( "mat_dof_quality", "3" );
+
+static float GetNearBlurDepth()  { return mat_dof_override.GetBool() ? mat_dof_near_blur_depth.GetFloat()  : g_flDOFNearBlurDepth; }
+static float GetNearFocusDepth() { return mat_dof_override.GetBool() ? mat_dof_near_focus_depth.GetFloat() : g_flDOFNearFocusDepth; }
+static float GetFarFocusDepth()  { return mat_dof_override.GetBool() ? mat_dof_far_focus_depth.GetFloat()  : g_flDOFFarFocusDepth; }
+static float GetFarBlurDepth()   { return mat_dof_override.GetBool() ? mat_dof_far_blur_depth.GetFloat()   : g_flDOFFarBlurDepth; }
+static float GetNearBlurRadius() { return mat_dof_override.GetBool() ? mat_dof_near_blur_radius.GetFloat() : g_flDOFNearBlurRadius; }
+static float GetFarBlurRadius()  { return mat_dof_override.GetBool() ? mat_dof_far_blur_radius.GetFloat()  : g_flDOFFarBlurRadius; }
+
+bool IsDepthOfFieldEnabled()
+{
+	const CViewSetup *pViewSetup = view ? view->GetViewSetup() : NULL;
+	if ( !pViewSetup )
+		return false;
+
+	if ( g_pMaterialSystemHardwareConfig->GetDXSupportLevel() < 92 )
+		return false;
+
+	if ( !mat_dof_enabled.GetBool() )
+		return false;
+
+	return mat_dof_override.GetBool() ? true : g_bDOFEnabled;
+}
+
+static inline bool SetMaterialVarFloat( IMaterial *pMat, const char *pVarName, float flValue )
+{
+	if ( !pMat || !pVarName )
+		return false;
+
+	bool bFound = false;
+	IMaterialVar *pVar = pMat->FindVar( pVarName, &bFound, false );
+	if ( bFound && pVar )
+	{
+		pVar->SetFloatValue( flValue );
+	}
+	return bFound;
+}
+
+static inline bool SetMaterialVarInt( IMaterial *pMat, const char *pVarName, int nValue )
+{
+	if ( !pMat || !pVarName )
+		return false;
+
+	bool bFound = false;
+	IMaterialVar *pVar = pMat->FindVar( pVarName, &bFound, false );
+	if ( bFound && pVar )
+	{
+		pVar->SetIntValue( nValue );
+	}
+	return bFound;
+}
+
+void DoDepthOfField( const CViewSetup &viewSetup )
+{
+	if ( !IsDepthOfFieldEnabled() )
+		return;
+
+	IMaterial *pMatDOF = materials->FindMaterial( "dev/depth_of_field", TEXTURE_GROUP_OTHER, false );
+	if ( !pMatDOF || pMatDOF->IsErrorMaterial() )
+		return;
+
+	// Bail cleanly if the DepthOfField shader is not compiled into stdshader_dx9
+	// (when a VMT names an unknown shader, CMaterial falls back to Wireframe_DX6/error without setting IsErrorMaterial()).
+	const char *pszShader = pMatDOF->GetShaderName();
+	if ( !pszShader || V_stricmp( pszShader, "DepthOfField" ) != 0 )
+		return;
+
+	if ( !SetMaterialVarFloat( pMatDOF, "$nearPlane", viewSetup.zNear ) )
+		return;
+
+	CMaterialReference matDOFRef;
+	matDOFRef.Init( pMatDOF );
+
+	UpdateScreenEffectTexture( 0, viewSetup.x, viewSetup.y, viewSetup.width, viewSetup.height, false );
+
+	CMatRenderContextPtr pRenderContext( materials );
+
+	ITexture *pSrc = materials->FindTexture( "_rt_FullFrameFB", TEXTURE_GROUP_RENDER_TARGET );
+	if ( !pSrc )
+		return;
+
+	int nSrcWidth = pSrc->GetActualWidth();
+	int nSrcHeight = pSrc->GetActualHeight();
+
+	int nViewportWidth = 0, nViewportHeight = 0, nDummy = 0;
+	pRenderContext->GetViewport( nDummy, nDummy, nViewportWidth, nViewportHeight );
+
+	if ( mat_dof_quality.GetInt() < 2 )
+	{
+		pRenderContext->PushRenderTargetAndViewport();
+		ITexture *dest_rt0 = materials->FindTexture( "_rt_SmallFB0", TEXTURE_GROUP_RENDER_TARGET );
+		ITexture *dest_rt1 = materials->FindTexture( "_rt_SmallFB1", TEXTURE_GROUP_RENDER_TARGET );
+		IMaterial *pMatBlur = materials->FindMaterial( "dev/blurgaussian_3x3", TEXTURE_GROUP_OTHER, false );
+
+		if ( dest_rt0 && dest_rt1 && pMatBlur && !pMatBlur->IsErrorMaterial() )
+		{
+			CMaterialReference matBlurRef;
+			matBlurRef.Init( pMatBlur );
+
+			IMaterial *pMatDownsample = materials->FindMaterial( "dev/downsample_non_hdr", TEXTURE_GROUP_OTHER, false );
+			if ( pMatDownsample && !pMatDownsample->IsErrorMaterial() )
+			{
+				CMaterialReference matDownsampleRef;
+				matDownsampleRef.Init( pMatDownsample );
+
+				SetRenderTargetAndViewPort( dest_rt0 );
+				pRenderContext->DrawScreenSpaceRectangle(
+					pMatDownsample, 0, 0, nSrcWidth / 4, nSrcHeight / 4,
+					0, 0, nSrcWidth - 2, nSrcHeight - 2,
+					nSrcWidth, nSrcHeight );
+			}
+
+			SetMaterialVarFloat( pMatBlur, "$c0_x", 0.5f / (float)dest_rt0->GetActualWidth() );
+			SetMaterialVarFloat( pMatBlur, "$c0_y", 0.5f / (float)dest_rt0->GetActualHeight() );
+			SetMaterialVarFloat( pMatBlur, "$c1_x", -0.5f / (float)dest_rt0->GetActualWidth() );
+			SetMaterialVarFloat( pMatBlur, "$c1_y", 0.5f / (float)dest_rt0->GetActualHeight() );
+
+			SetRenderTargetAndViewPort( dest_rt1 );
+			pRenderContext->DrawScreenSpaceRectangle(
+				pMatBlur, 0, 0, nSrcWidth / 4, nSrcHeight / 4,
+				0, 0, dest_rt0->GetActualWidth() - 1, dest_rt0->GetActualHeight() - 1,
+				dest_rt0->GetActualWidth(), dest_rt0->GetActualHeight() );
+		}
+
+		pRenderContext->PopRenderTargetAndViewport();
+	}
+
+	SetMaterialVarFloat( pMatDOF, "$farPlane", viewSetup.zFar );
+	SetMaterialVarFloat( pMatDOF, "$nearBlurDepth", GetNearBlurDepth() );
+	SetMaterialVarFloat( pMatDOF, "$nearFocusDepth", GetNearFocusDepth() );
+	SetMaterialVarFloat( pMatDOF, "$farFocusDepth", GetFarFocusDepth() );
+	SetMaterialVarFloat( pMatDOF, "$farBlurDepth", GetFarBlurDepth() );
+	SetMaterialVarFloat( pMatDOF, "$nearBlurRadius", GetNearBlurRadius() );
+	SetMaterialVarFloat( pMatDOF, "$farBlurRadius", GetFarBlurRadius() );
+	SetMaterialVarInt( pMatDOF, "$quality", mat_dof_quality.GetInt() );
+
+	pRenderContext->DrawScreenSpaceRectangle(
+		pMatDOF,
+		0, 0, nViewportWidth, nViewportHeight,
+		0, 0, nSrcWidth - 1, nSrcHeight - 1,
+		nSrcWidth, nSrcHeight, GetClientWorldEntity()->GetClientRenderable() );
 }

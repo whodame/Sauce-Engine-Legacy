@@ -239,7 +239,9 @@ void CRender3D::BeginRenderHitTarget(CMapAtom *pObject, unsigned int uHandle)
 	}
 
 	CMatRenderContextPtr pRenderContext( MaterialSystemInterface() );
-	pRenderContext->PushSelectionName((unsigned int)pObject);
+	uint64 uObjAddr = (uint64)(uintp)pObject;
+	pRenderContext->PushSelectionName((unsigned int)(uObjAddr & 0xFFFFFFFFu));
+	pRenderContext->PushSelectionName((unsigned int)(uObjAddr >> 32));
 	pRenderContext->PushSelectionName(uHandle);
 }
 
@@ -262,13 +264,15 @@ void CRender3D::EndRenderHitTarget(void)
 		CMatRenderContextPtr pRenderContext( MaterialSystemInterface() );
 		pRenderContext->PopSelectionName();
 		pRenderContext->PopSelectionName();
+		pRenderContext->PopSelectionName();
 
 		if ((pRenderContext->SelectionMode(true) != 0) && (m_Pick.nNumHits < MAX_PICK_HITS))
 		{
-			if (m_Pick.uSelectionBuffer[0] == 2)
+			if (m_Pick.uSelectionBuffer[0] == 3)
 			{
-				m_Pick.Hits[m_Pick.nNumHits].pObject = (CMapClass *)m_Pick.uSelectionBuffer[3];
-				m_Pick.Hits[m_Pick.nNumHits].uData = m_Pick.uSelectionBuffer[4];
+				uint64 uObjAddr = (uint64)m_Pick.uSelectionBuffer[3] | ((uint64)m_Pick.uSelectionBuffer[4] << 32);
+				m_Pick.Hits[m_Pick.nNumHits].pObject = (CMapClass *)(uintp)uObjAddr;
+				m_Pick.Hits[m_Pick.nNumHits].uData = m_Pick.uSelectionBuffer[5];
 				m_Pick.Hits[m_Pick.nNumHits].nDepth = m_Pick.uSelectionBuffer[1];
 				m_Pick.Hits[m_Pick.nNumHits].m_LocalMatrix = m_LocalMatrix.Head();
 				m_Pick.nNumHits++;
@@ -1977,10 +1981,10 @@ void CRender3D::RenderCone( Vector const &vBasePt, Vector const &vTipPt, float f
 	int size = nSlices * sizeof( Vector );
 	size += 16 + sizeof( Vector* );
 	byte *ptr = ( byte* )_alloca( size );
-	long data = ( long )ptr;
+	uintptr_t data = ( uintptr_t )ptr;
 	
 	data += 16 + sizeof( Vector* ) - 1;
-	data &= -16;
+	data &= ~(uintptr_t)15;
 
 	(( void** )data)[-1] = ptr;
 

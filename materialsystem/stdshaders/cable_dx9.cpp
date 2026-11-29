@@ -38,6 +38,14 @@ BEGIN_VS_SHADER( Cable_DX9,
 		return 0;
 	}
 
+	SHADER_INIT_PARAMS()
+	{
+		if ( !params[BUMPMAP]->IsDefined() )
+		{
+			params[BUMPMAP]->SetStringValue( "cable/cablenormalmap" );
+		}
+	}
+
 	SHADER_INIT
 	{
 		LoadBumpMap( BUMPMAP );
@@ -100,7 +108,14 @@ BEGIN_VS_SHADER( Cable_DX9,
 		{
 			bool bLightingOnly = mat_fullbright.GetInt() == 2 && !IS_FLAG_SET( MATERIAL_VAR_NO_DEBUG_OVERRIDE );
 
-			BindTexture( SHADER_SAMPLER0, BUMPMAP );
+			if ( params[BUMPMAP]->IsTexture() )
+			{
+				BindTexture( SHADER_SAMPLER0, BUMPMAP );
+			}
+			else
+			{
+				pShaderAPI->BindStandardTexture( SHADER_SAMPLER0, TEXTURE_NORMALMAP_FLAT );
+			}
 			if ( bLightingOnly )
 			{
 				pShaderAPI->BindStandardTexture( SHADER_SAMPLER1, TEXTURE_GREY );
@@ -125,7 +140,7 @@ BEGIN_VS_SHADER( Cable_DX9,
 			if( g_pHardwareConfig->SupportsPixelShaders_2_b() )
 			{
 				DECLARE_DYNAMIC_PIXEL_SHADER( cable_ps20b );
-				SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo() );
+				SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo1( true ) );
 				SET_DYNAMIC_PIXEL_SHADER_COMBO( WRITE_DEPTH_TO_DESTALPHA, bFullyOpaque && pShaderAPI->ShouldWriteDepthToDestAlpha() );
 				SET_DYNAMIC_PIXEL_SHADER( cable_ps20b );
 			}

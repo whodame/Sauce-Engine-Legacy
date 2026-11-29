@@ -48,6 +48,10 @@
 #endif
 
 const HALF4 g_EnvmapTint : register( c0 );
+#if FANCY_BLENDING
+const float4 g_NewLayerBlendParams : register( c1 ); // x=blendSoftness (>0 enables CS:GO mode), y=borderStrength, z=borderOffset, w=borderSoftness
+const float4 g_LayerBorderTint     : register( c9 ); // rgb=borderTint
+#endif
 
 #if USE_FAST_PATH == 1
 
@@ -325,13 +329,24 @@ HALF4 main( PS_INPUT i ) : COLOR
 		//blendfactor=smoothstep(minb,maxb,blendfactor);
 		blendfactor=modt.g;
 #else
-		float minb=saturate(modt.g-modt.r);
-		float maxb=saturate(modt.g+modt.r);
-		blendfactor=smoothstep(minb,maxb,blendfactor);
+		float flWidth = ( g_NewLayerBlendParams.x > 0.0f ) ? g_NewLayerBlendParams.x : modt.r;
+		float minb = saturate( modt.g - flWidth );
+		float maxb = saturate( modt.g + flWidth );
+#if defined( SHADER_MODEL_PS_2_0 )
+		blendfactor = saturate( ( blendfactor - minb ) / max( maxb - minb, 0.004f ) );
+#else
+		float flT = saturate( ( blendfactor - minb ) / max( maxb - minb, 0.004f ) );
+		blendfactor = flT * flT * ( 3.0f - 2.0f * flT );
 #endif
 #endif
-		baseColor.rgb = lerp( baseColor, baseColor2.rgb, blendfactor );
+#endif
+		baseColor.rgb = lerp( baseColor.rgb, baseColor2.rgb, blendfactor );
 		blendedAlpha = lerp( baseColor.a, baseColor2.a, blendfactor );
+#if (SELFILLUM == 0) && (PIXELFOGTYPE != PIXEL_FOG_TYPE_HEIGHT) && (FANCY_BLENDING) && !MASKEDBLENDING && !SHADER_MODEL_PS_2_0
+		float flEdge = 1.0f - abs( 2.0f * blendfactor - 1.0f );
+		float flBorder = saturate( flEdge * g_NewLayerBlendParams.y );
+		baseColor.rgb = lerp( baseColor.rgb, baseColor.rgb * g_LayerBorderTint.rgb, flBorder );
+#endif
 	}
 
 	HALF3 specularFactor = 1.0f;

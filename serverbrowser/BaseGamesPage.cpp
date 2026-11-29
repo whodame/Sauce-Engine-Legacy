@@ -331,11 +331,11 @@ void CBaseGamesPage::ApplySchemeSettings(IScheme *pScheme)
 	//imageList->AddImage(scheme()->GetImage("servers/icon_bots", false));
 	m_nImageIndexSecure = imageList->AddImage(scheme()->GetImage("servers/icon_robotron", false));
 	m_nImageIndexSecureVacBanned = imageList->AddImage(scheme()->GetImage("servers/icon_secure_deny", false));
-	m_nImageIndexReplay = imageList->AddImage(scheme()->GetImage("servers/icon_replay", false));
+	m_nImageIndexReplay = GameSupportsReplay() ? imageList->AddImage(scheme()->GetImage("servers/icon_replay", false)) : 0;
 	int passwordColumnImage = imageList->AddImage(scheme()->GetImage("servers/icon_password_column", false));
 	//int botColumnImage = imageList->AddImage(scheme()->GetImage("servers/icon_bots_column", false));
 	int secureColumnImage = imageList->AddImage(scheme()->GetImage("servers/icon_robotron_column", false));
-	int replayColumnImage = imageList->AddImage(scheme()->GetImage("servers/icon_replay_column", false));
+	int replayColumnImage = GameSupportsReplay() ? imageList->AddImage(scheme()->GetImage("servers/icon_replay_column", false)) : 0;
 
 	m_pGameList->SetImageList(imageList, true);
 	m_hFont = pScheme->GetFont( "ListSmall", IsProportional() );

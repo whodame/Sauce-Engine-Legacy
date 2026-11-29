@@ -146,6 +146,8 @@ CParticleEffectBinding::CParticleEffectBinding()
 	m_LastMin = m_Min;
 	m_LastMax = m_Max;
 
+	m_flParticleCullRadius = 0.0f;
+
 	SetParticleCullRadius( 0.0f );
 	m_nActiveParticles = 0;
 
@@ -235,8 +237,15 @@ inline void CParticleEffectBinding::StartDrawMaterialParticles(
 	// Setup the ParticleDraw and bind the material.
 	if( bWireframe )
 	{
-		IMaterial *pMaterial = m_pParticleMgr->m_pMaterialSystem->FindMaterial( "debug/debugparticlewireframe", TEXTURE_GROUP_OTHER );
-		pRenderContext->Bind( pMaterial, NULL );
+		if ( !m_pParticleMgr->m_pParticleWireframeMaterial )
+		{
+			m_pParticleMgr->m_pParticleWireframeMaterial = m_pParticleMgr->m_pMaterialSystem->FindMaterial( "debug/debugparticlewireframe", TEXTURE_GROUP_OTHER );
+			if ( m_pParticleMgr->m_pParticleWireframeMaterial )
+			{
+				m_pParticleMgr->m_pParticleWireframeMaterial->IncrementReferenceCount();
+			}
+		}
+		pRenderContext->Bind( m_pParticleMgr->m_pParticleWireframeMaterial, NULL );
 	}
 	else
 	{
@@ -1040,6 +1049,7 @@ CParticleMgr::CParticleMgr()
 	m_bUpdatingEffects = false;
 	m_bRenderParticleEffects = true;
 	m_pMaterialSystem = NULL;
+	m_pParticleWireframeMaterial = NULL;
 	m_pThreadPool[0] = 0;
 	m_pThreadPool[1] = 0;
 	memset( &m_DirectionalLight, 0, sizeof( m_DirectionalLight ) );
@@ -1137,6 +1147,11 @@ void CParticleMgr::Term()
 	m_SubTextureGroups.PurgeAndDeleteElements();
 
 	g_pParticleSystemMgr->UncacheAllParticleSystems();
+	if ( m_pParticleWireframeMaterial )
+	{
+		m_pParticleWireframeMaterial->DecrementReferenceCount();
+		m_pParticleWireframeMaterial = NULL;
+	}
 	if ( m_pMaterialSystem )
 	{
 		m_pMaterialSystem->UncacheUnusedMaterials();

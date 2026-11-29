@@ -110,9 +110,9 @@ sampler DiffuseWarpSampler					: register( s9 );	// Lighting warp sampler (1D te
 struct PS_INPUT
 {
 	float4 baseTexCoord2_tangentSpaceVertToEyeVectorXY			: TEXCOORD0;
-	float3 lightAtten											: TEXCOORD1;
+	float4 lightAtten											: TEXCOORD1;
 	float4 worldVertToEyeVectorXYZ_tangentSpaceVertToEyeVectorZ	: TEXCOORD2;
-	float3 vWorldNormal											: TEXCOORD3;	// World-space normal
+	float4 vWorldNormal											: TEXCOORD3;	// xyz=World-space normal, w=static2.g
 	float4 vWorldTangent										: TEXCOORD4;
 #if ((defined(SHADER_MODEL_PS_2_B) || defined(SHADER_MODEL_PS_3_0)))
 	float4 vProjPos												: TEXCOORD5;
@@ -120,7 +120,7 @@ struct PS_INPUT
 	float3 vWorldBinormal										: TEXCOORD5;
 #endif
 	float4 worldPos_projPosZ									: TEXCOORD6;
-	float3 detailTexCoord_atten3								: TEXCOORD7;
+	float4 detailTexCoord_atten3								: TEXCOORD7;
 	float4 fogFactorW											: COLOR1;
 
 #if defined( _X360 )
@@ -189,7 +189,7 @@ float4 main( PS_INPUT i ) : COLOR
 #endif
 
 	// Unpack four light attenuations
-	float4 vLightAtten = float4( i.lightAtten, i.detailTexCoord_atten3.z );
+	float4 vLightAtten = float4( i.lightAtten.xyz, i.detailTexCoord_atten3.z );
 
 	float4 baseColor = float4( 1.0f, 1.0f, 1.0f, 1.0f );
 	baseColor = tex2D( BaseTextureSampler, i.baseTexCoord2_tangentSpaceVertToEyeVectorXY.xy );
@@ -225,6 +225,20 @@ float4 main( PS_INPUT i ) : COLOR
 				float3( 0.0f, 0.0f, 0.0f ), false, bAmbientLight, vLightAtten,
 				cAmbientCube, NormalizeSampler, nNumLights, cLightInfo, bHalfLambert,
 				false, 1.0f, bDoDiffuseWarp, DiffuseWarpSampler );
+#if ( !FLASHLIGHT ) && ( defined( SHADER_MODEL_PS_2_B ) || defined( SHADER_MODEL_PS_3_0 ) )
+		{
+			float3 vStatic0 = i.fogFactorW.rgb;
+			float3 vStatic1 = float3( i.baseTexCoord2_tangentSpaceVertToEyeVectorXY.zw, i.lightAtten.w );
+			float3 vStatic2 = float3( i.worldVertToEyeVectorXYZ_tangentSpaceVertToEyeVectorZ.w, i.vWorldNormal.w, i.detailTexCoord_atten3.w );
+			float3 dp;
+			dp.x = saturate( dot( tangentSpaceNormal, bumpBasis[0] ) );
+			dp.y = saturate( dot( tangentSpaceNormal, bumpBasis[1] ) );
+			dp.z = saturate( dot( tangentSpaceNormal, bumpBasis[2] ) );
+			dp *= dp;
+			float invSum = 4.5947934f / max( dot( dp, float3( 1.0f, 1.0f, 1.0f ) ), 1e-4f );
+			diffuseLighting += ( dp.x * vStatic0 + dp.y * vStatic1 + dp.z * vStatic2 ) * invSum;
+		}
+#endif
 	}
 
 	float3 albedo = baseColor;

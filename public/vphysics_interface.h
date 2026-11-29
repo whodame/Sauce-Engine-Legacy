@@ -298,6 +298,9 @@ public:
 	// dumps info about the collide to Msg()
 	virtual void			OutputDebugInfo( const CPhysCollide *pCollide ) = 0;
 	virtual unsigned int	ReadStat( int statID ) = 0;
+
+	// Creates a uniformly-scaled deep copy of a compact surface collide (caller owns via DestroyCollide).
+	virtual CPhysCollide	*CreateScaledCollide( const CPhysCollide *pCollide, float flScale ) = 0;
 };
 
 // this can be used to post-process a collision model

@@ -38,6 +38,11 @@ ConVar sk_combine_guard_kick( "sk_combine_guard_kick", "0");
 ConVar combine_guard_spawn_health( "combine_guard_spawn_health", "1" );
 
 extern ConVar sk_plr_dmg_buckshot;	
+
+#ifdef MAPBASE
+	ConVar sk_combine_head_dmg_multiplier( "sk_combine_head_dmg_multiplier", "2" );
+#endif
+
 extern ConVar sk_plr_num_shotgun_pellets;
 
 //Whether or not the combine should spawn health on death
@@ -96,7 +101,12 @@ void CNPC_CombineS::Precache()
 {
 	const char *pModelName = STRING( GetModelName() );
 
+#ifdef MAPBASE
+	// Need to do this for dirt variant
+	if( !Q_strnicmp( pModelName, "models/combine_super_sold", 25 ) )
+#else
 	if( !Q_stricmp( pModelName, "models/combine_super_soldier.mdl" ) )
+#endif
 	{
 		m_fIsElite = true;
 	}
@@ -130,6 +140,7 @@ void CNPC_CombineS::DeathSound( const CTakeDamageInfo &info )
 }
 
 
+#ifndef MAPBASE // Moved to CAI_GrenadeUser
 //-----------------------------------------------------------------------------
 // Purpose: Soldiers use CAN_RANGE_ATTACK2 to indicate whether they can throw
 //			a grenade. Because they check only every half-second or so, this
@@ -151,6 +162,7 @@ void CNPC_CombineS::ClearAttackConditions( )
 		SetCondition( COND_CAN_RANGE_ATTACK2 );
 	}
 }
+#endif
 
 void CNPC_CombineS::PrescheduleThink( void )
 {
@@ -209,8 +221,14 @@ float CNPC_CombineS::GetHitgroupDamageMultiplier( int iHitGroup, const CTakeDama
 	{
 	case HITGROUP_HEAD:
 		{
-			// Soldiers take double headshot damage
-			return 2.0f;
+			
+#ifdef MAPBASE
+			// Now you can change the multiplier of headshot damage in console!
+			return sk_combine_head_dmg_multiplier.GetFloat();
+#else
+			// Soldiers take double headshot damage by default (configurable via sk_combine_head_dmg_multiplier)
+			return sk_combine_head_dmg_multiplier.GetFloat();
+#endif
 		}
 	}
 
@@ -307,7 +325,15 @@ void CNPC_CombineS::Event_Killed( const CTakeDamageInfo &info )
 			if ( HasSpawnFlags( SF_COMBINE_NO_AR2DROP ) == false )
 #endif
 			{
+#ifdef MAPBASE
+				CBaseEntity *pItem;
+				if (GetActiveWeapon() && FClassnameIs(GetActiveWeapon(), "weapon_smg1"))
+					pItem = DropItem( "item_ammo_smg1_grenade", WorldSpaceCenter()+RandomVector(-4,4), RandomAngle(0,360) );
+				else
+					pItem = DropItem( "item_ammo_ar2_altfire", WorldSpaceCenter()+RandomVector(-4,4), RandomAngle(0,360) );
+#else
 				CBaseEntity *pItem = DropItem( "item_ammo_ar2_altfire", WorldSpaceCenter()+RandomVector(-4,4), RandomAngle(0,360) );
+#endif
 
 				if ( pItem )
 				{

@@ -504,25 +504,10 @@ public:
 		}
 
 		void (IMesh::*pfnDraw)( int, int) = &IMesh::Draw; // need assignment to disambiguate overloaded function
-		bool bDetachBuffers;
-		if ( firstIndex == -1 || numIndices == 0 )
+		if ( m_pVertexData || m_pIndexData )
 		{
-			bDetachBuffers = true;
+			QueueBuild( true );
 		}
-		else if ( m_pIndexOverride )
-		{
-			bDetachBuffers = ( firstIndex + numIndices == m_pIndexOverride->IndexCount() );
-		}
-		else if ( !m_nIndices || firstIndex + numIndices == m_nIndices )
-		{
-			bDetachBuffers = true;
-		}
-		else
-		{
-			bDetachBuffers = false;
-		}
-
-		QueueBuild( bDetachBuffers );
 		m_pCallQueue->QueueCall( m_pLateBoundMesh, pfnDraw, firstIndex, numIndices );
 	}
 

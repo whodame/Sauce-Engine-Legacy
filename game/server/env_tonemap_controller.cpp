@@ -8,54 +8,11 @@
 #include "baseentity.h"
 #include "entityoutput.h"
 #include "convar.h"
+#include "env_tonemap_controller.h"
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
 ConVar mat_hdr_tonemapscale( "mat_hdr_tonemapscale", "1.0", FCVAR_CHEAT, "The HDR tonemap scale. 1 = Use autoexposure, 0 = eyes fully closed, 16 = eyes wide open." );
-
-// 0 - eyes fully closed / fully black
-// 1 - nominal 
-// 16 - eyes wide open / fully white
-
-//-----------------------------------------------------------------------------
-// Purpose: Entity that controls player's tonemap
-//-----------------------------------------------------------------------------
-class CEnvTonemapController : public CPointEntity
-{
-	DECLARE_CLASS( CEnvTonemapController, CPointEntity );
-public:
-	DECLARE_DATADESC();
-	DECLARE_SERVERCLASS();
-
-	void	Spawn( void );
-	int		UpdateTransmitState( void );
-	void	UpdateTonemapScaleBlend( void );
-
-	// Inputs
-	void	InputSetTonemapScale( inputdata_t &inputdata );
-	void	InputBlendTonemapScale( inputdata_t &inputdata );
-	void	InputSetTonemapRate( inputdata_t &inputdata );
-	void	InputSetAutoExposureMin( inputdata_t &inputdata );
-	void	InputSetAutoExposureMax( inputdata_t &inputdata );
-	void	InputUseDefaultAutoExposure( inputdata_t &inputdata );
-	void	InputSetBloomScale( inputdata_t &inputdata );
-	void	InputUseDefaultBloomScale( inputdata_t &inputdata );
-	void	InputSetBloomScaleRange( inputdata_t &inputdata );
-
-private:
-	float	m_flBlendTonemapStart;		// HDR Tonemap at the start of the blend
-	float	m_flBlendTonemapEnd;		// Target HDR Tonemap at the end of the blend
-	float	m_flBlendEndTime;			// Time at which the blend ends
-	float	m_flBlendStartTime;			// Time at which the blend started
-
-	CNetworkVar( bool, m_bUseCustomAutoExposureMin );
-	CNetworkVar( bool, m_bUseCustomAutoExposureMax );
-	CNetworkVar( bool, m_bUseCustomBloomScale );
-	CNetworkVar( float, m_flCustomAutoExposureMin );
-	CNetworkVar( float, m_flCustomAutoExposureMax );
-	CNetworkVar( float, m_flCustomBloomScale);
-	CNetworkVar( float, m_flCustomBloomScaleMinimum);
-};
 
 LINK_ENTITY_TO_CLASS( env_tonemap_controller, CEnvTonemapController );
 
@@ -71,6 +28,14 @@ BEGIN_DATADESC( CEnvTonemapController )
 	DEFINE_FIELD( m_flCustomBloomScale, FIELD_FLOAT ),
 	DEFINE_FIELD( m_flCustomBloomScaleMinimum, FIELD_FLOAT ),
 	DEFINE_FIELD( m_bUseCustomBloomScale, FIELD_BOOLEAN ),
+	DEFINE_FIELD( m_bUseCustomTonemapPercentTarget, FIELD_BOOLEAN ),
+	DEFINE_FIELD( m_bUseCustomTonemapPercentBrightPixels, FIELD_BOOLEAN ),
+	DEFINE_FIELD( m_bUseCustomTonemapMinAvgLum, FIELD_BOOLEAN ),
+	DEFINE_FIELD( m_bUseCustomTonemapRate, FIELD_BOOLEAN ),
+	DEFINE_FIELD( m_flCustomTonemapPercentTarget, FIELD_FLOAT ),
+	DEFINE_FIELD( m_flCustomTonemapPercentBrightPixels, FIELD_FLOAT ),
+	DEFINE_FIELD( m_flCustomTonemapMinAvgLum, FIELD_FLOAT ),
+	DEFINE_FIELD( m_flCustomTonemapRate, FIELD_FLOAT ),
 
 	DEFINE_THINKFUNC( UpdateTonemapScaleBlend ),
 
@@ -83,7 +48,16 @@ BEGIN_DATADESC( CEnvTonemapController )
 	DEFINE_INPUTFUNC( FIELD_VOID, "UseDefaultAutoExposure", InputUseDefaultAutoExposure ),
 	DEFINE_INPUTFUNC( FIELD_VOID, "UseDefaultBloomScale", InputUseDefaultBloomScale ),
 	DEFINE_INPUTFUNC( FIELD_FLOAT, "SetBloomScale", InputSetBloomScale ),
-	DEFINE_INPUTFUNC( FIELD_FLOAT, "SetBloomScaleRange", InputSetBloomScaleRange ),
+#ifdef MAPBASE
+	DEFINE_INPUTFUNC( FIELD_STRING, "SetBloomScaleRange", InputSetBloomScaleRange ),
+#else
+	DEFINE_INPUTFUNC( FIELD_STRING, "SetBloomScaleRange", InputSetBloomScaleRange ),
+	DEFINE_INPUTFUNC( FIELD_FLOAT, "SetTonemapPercentTarget", InputSetTonemapPercentTarget ),
+	DEFINE_INPUTFUNC( FIELD_FLOAT, "SetTonemapPercentBrightPixels", InputSetTonemapPercentBrightPixels ),
+	DEFINE_INPUTFUNC( FIELD_FLOAT, "SetTonemapMinAvgLum", InputSetTonemapMinAvgLum ),
+	DEFINE_INPUTFUNC( FIELD_FLOAT, "SetBloomExponent", InputSetBloomExponent ),
+	DEFINE_INPUTFUNC( FIELD_FLOAT, "SetBloomSaturation", InputSetBloomSaturation ),
+#endif
 END_DATADESC()
 
 IMPLEMENT_SERVERCLASS_ST( CEnvTonemapController, DT_EnvTonemapController )
@@ -94,6 +68,14 @@ IMPLEMENT_SERVERCLASS_ST( CEnvTonemapController, DT_EnvTonemapController )
 	SendPropFloat( SENDINFO(m_flCustomAutoExposureMax), 0, SPROP_NOSCALE),
 	SendPropFloat( SENDINFO(m_flCustomBloomScale), 0, SPROP_NOSCALE),
 	SendPropFloat( SENDINFO(m_flCustomBloomScaleMinimum), 0, SPROP_NOSCALE),
+	SendPropInt( SENDINFO(m_bUseCustomTonemapPercentTarget), 1, SPROP_UNSIGNED ),
+	SendPropInt( SENDINFO(m_bUseCustomTonemapPercentBrightPixels), 1, SPROP_UNSIGNED ),
+	SendPropInt( SENDINFO(m_bUseCustomTonemapMinAvgLum), 1, SPROP_UNSIGNED ),
+	SendPropInt( SENDINFO(m_bUseCustomTonemapRate), 1, SPROP_UNSIGNED ),
+	SendPropFloat( SENDINFO(m_flCustomTonemapPercentTarget), 0, SPROP_NOSCALE ),
+	SendPropFloat( SENDINFO(m_flCustomTonemapPercentBrightPixels), 0, SPROP_NOSCALE ),
+	SendPropFloat( SENDINFO(m_flCustomTonemapMinAvgLum), 0, SPROP_NOSCALE ),
+	SendPropFloat( SENDINFO(m_flCustomTonemapRate), 0, SPROP_NOSCALE ),
 END_SEND_TABLE()
 
 //-----------------------------------------------------------------------------
@@ -112,6 +94,67 @@ int CEnvTonemapController::UpdateTransmitState()
 {
 	return SetTransmitState( FL_EDICT_ALWAYS );
 }
+
+#ifdef MAPBASE
+//-----------------------------------------------------------------------------
+// Purpose: 
+//-----------------------------------------------------------------------------
+bool CEnvTonemapController::KeyValue( const char *szKeyName, const char *szValue )
+{
+	if ( FStrEq( szKeyName, "TonemapScale" ) )
+	{
+		float flTonemapScale = atof( szValue );
+		if (flTonemapScale != -1.0f)
+		{
+			mat_hdr_tonemapscale.SetValue( flTonemapScale );
+		}
+	}
+	else if (FStrEq( szKeyName, "TonemapRate" ))
+	{
+		float flTonemapRate = atof( szValue );
+		if (flTonemapRate != -1.0f)
+		{
+			ConVarRef mat_hdr_manual_tonemap_rate( "mat_hdr_manual_tonemap_rate" );
+			if ( mat_hdr_manual_tonemap_rate.IsValid() )
+			{
+				mat_hdr_manual_tonemap_rate.SetValue( flTonemapRate );
+			}
+		}
+	}
+	else if (FStrEq( szKeyName, "AutoExposureMin" ))
+	{
+		float flAutoExposureMin = atof( szValue );
+		if (flAutoExposureMin != -1.0f)
+		{
+			m_flCustomAutoExposureMin = flAutoExposureMin;
+			m_bUseCustomAutoExposureMin = true;
+		}
+	}
+	else if (FStrEq( szKeyName, "AutoExposureMax" ))
+	{
+		float flAutoExposureMax = atof( szValue );
+		if (flAutoExposureMax != -1.0f)
+		{
+			m_flCustomAutoExposureMax = flAutoExposureMax;
+			m_bUseCustomAutoExposureMax = true;
+		}
+	}
+	else if (FStrEq( szKeyName, "BloomScale" ))
+	{
+		float flBloomScale = atof( szValue );
+		if (flBloomScale != -1.0f)
+		{
+			m_flCustomBloomScale = flBloomScale;
+			m_flCustomBloomScaleMinimum = flBloomScale;
+			m_bUseCustomBloomScale = true;
+		}
+	}
+	else
+		return BaseClass::KeyValue( szKeyName, szValue );
+
+	return true;
+}
+#endif
 
 //-----------------------------------------------------------------------------
 // Purpose: Set the tonemap scale to the specified value
@@ -162,7 +205,7 @@ void CEnvTonemapController::InputBlendTonemapScale( inputdata_t &inputdata )
 void CEnvTonemapController::InputSetBloomScaleRange( inputdata_t &inputdata )
 {
 	float bloom_max=1, bloom_min=1;
-	int nargs=sscanf("%f %f",inputdata.value.String(), bloom_max, bloom_min );
+	int nargs=sscanf( inputdata.value.String(), "%f %f", &bloom_max, &bloom_min );
 	if (nargs != 2)
 	{
 		Warning("%s (%s) received SetBloomScaleRange input without 2 arguments. Syntax: <max bloom> <min bloom>\n", GetClassname(), GetDebugName() );
@@ -170,6 +213,9 @@ void CEnvTonemapController::InputSetBloomScaleRange( inputdata_t &inputdata )
 	}
 	m_flCustomBloomScale=bloom_max;
 	m_flCustomBloomScaleMinimum=bloom_min;
+#ifdef MAPBASE
+	m_bUseCustomBloomScale = true;
+#endif
 }
 
 //-----------------------------------------------------------------------------
@@ -177,11 +223,14 @@ void CEnvTonemapController::InputSetBloomScaleRange( inputdata_t &inputdata )
 //-----------------------------------------------------------------------------
 void CEnvTonemapController::InputSetTonemapRate( inputdata_t &inputdata )
 {
+	float flTonemapRate = inputdata.value.Float();
+	m_flCustomTonemapRate = flTonemapRate;
+	m_bUseCustomTonemapRate = true;
+
 	// TODO: There should be a better way to do this.
 	ConVarRef mat_hdr_manual_tonemap_rate( "mat_hdr_manual_tonemap_rate" );
 	if ( mat_hdr_manual_tonemap_rate.IsValid() )
 	{
-		float flTonemapRate = inputdata.value.Float();
 		mat_hdr_manual_tonemap_rate.SetValue( flTonemapRate );
 	}
 }
@@ -247,3 +296,137 @@ void CEnvTonemapController::InputUseDefaultBloomScale( inputdata_t &inputdata )
 {
 	m_bUseCustomBloomScale = false;
 }
+
+void CEnvTonemapController::InputSetTonemapPercentTarget( inputdata_t &inputdata )
+{
+	m_flCustomTonemapPercentTarget = clamp( inputdata.value.Float(), 1.0f, 99.0f );
+	m_bUseCustomTonemapPercentTarget = true;
+}
+
+void CEnvTonemapController::InputSetTonemapPercentBrightPixels( inputdata_t &inputdata )
+{
+	m_flCustomTonemapPercentBrightPixels = clamp( inputdata.value.Float(), 0.01f, 99.0f );
+	m_bUseCustomTonemapPercentBrightPixels = true;
+}
+
+void CEnvTonemapController::InputSetTonemapMinAvgLum( inputdata_t &inputdata )
+{
+	m_flCustomTonemapMinAvgLum = clamp( inputdata.value.Float(), 0.01f, 99.0f );
+	m_bUseCustomTonemapMinAvgLum = true;
+}
+
+void CEnvTonemapController::InputSetBloomExponent( inputdata_t &inputdata )
+{
+	// Accepted for CS:GO / L4D2 / Portal 2 map compatibility
+}
+
+void CEnvTonemapController::InputSetBloomSaturation( inputdata_t &inputdata )
+{
+	// Accepted for CS:GO / L4D2 / Portal 2 map compatibility
+}
+
+#ifdef MAPBASE // From Alien Swarm SDK
+//--------------------------------------------------------------------------------------------------------
+LINK_ENTITY_TO_CLASS( trigger_tonemap, CTonemapTrigger );
+
+BEGIN_DATADESC( CTonemapTrigger )
+	DEFINE_KEYFIELD( m_tonemapControllerName,	FIELD_STRING,	"TonemapName" ),
+END_DATADESC()
+
+
+//--------------------------------------------------------------------------------------------------------
+void CTonemapTrigger::Spawn( void )
+{
+	AddSpawnFlags( SF_TRIGGER_ALLOW_CLIENTS );
+
+	BaseClass::Spawn();
+	InitTrigger();
+
+	m_hTonemapController = gEntList.FindEntityByName( NULL, m_tonemapControllerName );
+}
+
+
+//--------------------------------------------------------------------------------------------------------
+void CTonemapTrigger::StartTouch( CBaseEntity *other )
+{
+	if ( !PassesTriggerFilters( other ) )
+		return;
+
+	BaseClass::StartTouch( other );
+
+	CBasePlayer *player = ToBasePlayer( other );
+	if ( !player )
+		return;
+
+	player->OnTonemapTriggerStartTouch( this );
+}
+
+
+//--------------------------------------------------------------------------------------------------------
+void CTonemapTrigger::EndTouch( CBaseEntity *other )
+{
+	if ( !PassesTriggerFilters( other ) )
+		return;
+
+	BaseClass::EndTouch( other );
+
+	CBasePlayer *player = ToBasePlayer( other );
+	if ( !player )
+		return;
+
+	player->OnTonemapTriggerEndTouch( this );
+}
+
+
+//-----------------------------------------------------------------------------
+// Purpose: Clear out the tonemap controller.
+//-----------------------------------------------------------------------------
+void CTonemapSystem::LevelInitPreEntity( void )
+{
+	m_hMasterController = NULL;
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: On level load find the master fog controller.  If no controller is 
+//			set as Master, use the first fog controller found.
+//-----------------------------------------------------------------------------
+void CTonemapSystem::LevelInitPostEntity( void )
+{
+	// Overall master controller
+	CEnvTonemapController *pTonemapController = NULL;
+	do
+	{
+		pTonemapController = static_cast<CEnvTonemapController*>( gEntList.FindEntityByClassname( pTonemapController, "env_tonemap_controller" ) );
+		if ( pTonemapController )
+		{
+			if ( m_hMasterController == NULL )
+			{
+				m_hMasterController = pTonemapController;
+			}
+			else
+			{
+				if ( pTonemapController->IsMaster() )
+				{
+					m_hMasterController = pTonemapController;
+				}
+			}
+		}
+	} while ( pTonemapController );
+
+	
+}
+
+
+//--------------------------------------------------------------------------------------------------------
+CTonemapSystem s_TonemapSystem( "TonemapSystem" );
+
+
+//--------------------------------------------------------------------------------------------------------
+CTonemapSystem *TheTonemapSystem( void )
+{
+	return &s_TonemapSystem;
+}
+
+
+//--------------------------------------------------------------------------------------------------------
+#endif

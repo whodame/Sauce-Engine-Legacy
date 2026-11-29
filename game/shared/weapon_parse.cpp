@@ -76,10 +76,12 @@ extern itemFlags_t g_ItemFlags[7];
 
 static CUtlDict< FileWeaponInfo_t*, unsigned short > m_WeaponInfoDatabase;
 
+#ifndef MAPBASE // Mapbase makes weapons in the same slot & position swap each other out, which is a feature mods can intentionally use.
 #ifdef _DEBUG
 // used to track whether or not two weapons have been mistakenly assigned the wrong slot
 bool g_bUsedWeaponSlots[MAX_WEAPON_SLOTS][MAX_WEAPON_POSITIONS] = { 0 };
 
+#endif
 #endif
 
 //-----------------------------------------------------------------------------
@@ -154,8 +156,10 @@ void ResetFileWeaponInfoDatabase( void )
 	}
 	m_WeaponInfoDatabase.RemoveAll();
 
+#ifndef MAPBASE // Mapbase makes weapons in the same slot & position swap each other out, which is a feature mods can intentionally use.
 #ifdef _DEBUG
 	memset(g_bUsedWeaponSlots, 0, sizeof(g_bUsedWeaponSlots));
+#endif
 #endif
 }
 #endif
@@ -262,6 +266,13 @@ KeyValues* ReadEncryptedKVFile( IFileSystem *filesystem, const char *szFilenameW
 
 
 //-----------------------------------------------------------------------------
+// Purpose: Tracks which weapon info slots currently hold map-specific custom
+//          weapon scripts so switching to a map without an override reloads
+//          the standard scripts/<name>.txt file.
+//-----------------------------------------------------------------------------
+static CUtlRBTree< WEAPON_FILE_INFO_HANDLE, unsigned short > s_CustomWeaponSlots( 0, 0, DefLessFunc( WEAPON_FILE_INFO_HANDLE ) );
+
+//-----------------------------------------------------------------------------
 // Purpose: Read data on weapon from script file
 // Output:  true  - if data2 successfully read
 //			false - if data load fails
@@ -279,10 +290,14 @@ bool ReadWeaponDataFromFileForSlot( IFileSystem* filesystem, const char *szWeapo
 	FileWeaponInfo_t *pFileInfo = GetFileWeaponInfoFromHandle( *phandle );
 	Assert( pFileInfo );
 
-	if ( pFileInfo->bParsedScript )
+#ifdef MAPBASE
+	if ( pFileInfo->bParsedScript && !pFileInfo->bCustom )
+#else
+	if ( pFileInfo->bParsedScript && s_CustomWeaponSlots.Find( *phandle ) == s_CustomWeaponSlots.InvalidIndex() )
+#endif
 		return true;
 
-	char sz[128];
+	char sz[MAX_PATH];
 	Q_snprintf( sz, sizeof( sz ), "scripts/%s", szWeaponName );
 
 	KeyValues *pKV = ReadEncryptedKVFile( filesystem, sz, pICEKey,
@@ -296,6 +311,74 @@ bool ReadWeaponDataFromFileForSlot( IFileSystem* filesystem, const char *szWeapo
 	if ( !pKV )
 		return false;
 
+	s_CustomWeaponSlots.Remove( *phandle );
+#ifdef MAPBASE
+	if ( pFileInfo->bCustom )
+		pFileInfo->bLoadedHudElements = false;
+	pFileInfo->bCustom = false;
+#endif
+	pFileInfo->Parse( pKV, szWeaponName );
+
+	pKV->deleteThis();
+
+	return true;
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Read map-specific weapon script override (maps/<mapname>_<weapon>.txt)
+//-----------------------------------------------------------------------------
+bool ReadCustomWeaponDataFromFileForSlot( IFileSystem* filesystem, const char *szWeaponName, WEAPON_FILE_INFO_HANDLE *phandle, const unsigned char *pICEKey )
+{
+	if ( !phandle || !szWeaponName || !szWeaponName[0] )
+	{
+		Assert( phandle );
+		return false;
+	}
+
+	char szMapName[MAX_PATH];
+	szMapName[0] = '\0';
+#ifdef CLIENT_DLL
+	if ( engine && engine->GetLevelName() && engine->GetLevelName()[0] )
+	{
+		Q_FileBase( engine->GetLevelName(), szMapName, sizeof( szMapName ) );
+	}
+#else
+	if ( gpGlobals && gpGlobals->mapname != NULL_STRING )
+	{
+		Q_strncpy( szMapName, STRING( gpGlobals->mapname ), sizeof( szMapName ) );
+	}
+#endif
+
+	if ( !szMapName[0] )
+		return false;
+
+	*phandle = FindWeaponInfoSlot( szWeaponName );
+	FileWeaponInfo_t *pFileInfo = GetFileWeaponInfoFromHandle( *phandle );
+	Assert( pFileInfo );
+
+	char sz[MAX_PATH];
+	Q_snprintf( sz, sizeof( sz ), "maps/%s_%s", szMapName, szWeaponName );
+
+	KeyValues *pKV = ReadEncryptedKVFile( filesystem, sz, pICEKey,
+#if defined( DOD_DLL )
+		true			// Only read .ctx files!
+#else
+		false
+#endif
+		);
+
+	if ( !pKV )
+		return false;
+
+	if ( s_CustomWeaponSlots.Find( *phandle ) == s_CustomWeaponSlots.InvalidIndex() )
+	{
+		s_CustomWeaponSlots.Insert( *phandle );
+	}
+
+#ifdef MAPBASE
+	pFileInfo->bCustom = true;
+	pFileInfo->bLoadedHudElements = false;
+#endif
 	pFileInfo->Parse( pKV, szWeaponName );
 
 	pKV->deleteThis();
@@ -347,11 +430,35 @@ FileWeaponInfo_t::FileWeaponInfo_t()
 	bShowUsageHint = false;
 	m_bAllowFlipping = true;
 	m_bBuiltRightHanded = true;
+#ifdef MAPBASE
+	m_flViewmodelFOV = 0.0f;
+	m_flBobScale = 1.0f;
+	m_flSwayScale = 1.0f;
+	m_flSwaySpeedScale = 1.0f;
+	szDroppedModel[0] = 0;
+	m_bUsesHands = false;
+	m_nHandRig = HANDRIG_DEFAULT;
+	m_nWeaponRestriction = WPNRESTRICT_NONE;
+#endif
 }
 
 #ifdef CLIENT_DLL
 extern ConVar hud_fastswitch;
 #endif
+
+#ifdef MAPBASE
+const char* pHandRigs[NUM_HAND_RIG_TYPES] = {
+	"default",
+	"css",
+	"blender",
+};
+
+const char* pWeaponRestrictions[NUM_WEAPON_RESTRICTION_TYPES] = {
+	"none",
+	"player_only",
+	"npc_only",
+};
+#endif // MAPBASE
 
 void FileWeaponInfo_t::Parse( KeyValues *pKeyValuesData, const char *szWeaponName )
 {
@@ -412,6 +519,44 @@ void FileWeaponInfo_t::Parse( KeyValues *pKeyValuesData, const char *szWeaponNam
 	m_bAllowFlipping = ( pKeyValuesData->GetInt( "AllowFlipping", 1 ) != 0 ) ? true : false;
 	m_bMeleeWeapon = ( pKeyValuesData->GetInt( "MeleeWeapon", 0 ) != 0 ) ? true : false;
 
+#ifdef MAPBASE
+	m_flViewmodelFOV = pKeyValuesData->GetFloat( "viewmodel_fov", 0.0f );
+	m_flBobScale = pKeyValuesData->GetFloat( "bob_scale", 1.0f );
+	m_flSwayScale = pKeyValuesData->GetFloat( "sway_scale", 1.0f );
+	m_flSwaySpeedScale = pKeyValuesData->GetFloat( "sway_speed_scale", 1.0f );
+
+	Q_strncpy( szDroppedModel, pKeyValuesData->GetString( "droppedmodel" ), MAX_WEAPON_STRING );
+
+	m_bUsesHands = ( pKeyValuesData->GetInt( "uses_hands", 0 ) != 0 ) ? true : false;
+
+	const char* pszHandRig = pKeyValuesData->GetString("hand_rig", nullptr);
+	if (pszHandRig)
+	{
+		for (int i = 0; i < NUM_HAND_RIG_TYPES; i++)
+		{
+			if (V_stricmp(pszHandRig, pHandRigs[i]) == 0)
+			{
+				m_nHandRig = i;
+				break;
+			}
+		}
+	}
+
+	const char* pszRestrictString = pKeyValuesData->GetString("usage_restriction", nullptr);
+	if (pszRestrictString)
+	{
+		for (int i = 0; i < NUM_WEAPON_RESTRICTION_TYPES; i++)
+		{
+			if (V_stricmp(pszRestrictString, pWeaponRestrictions[i]) == 0)
+			{
+				m_nWeaponRestriction = i;
+				break;
+			}
+		}
+	}
+#endif
+
+#ifndef MAPBASE // Mapbase makes weapons in the same slot & position swap each other out, which is a feature mods can intentionally use.
 #if defined(_DEBUG) && defined(HL2_CLIENT_DLL)
 	// make sure two weapons aren't in the same slot & position
 	if ( iSlot >= MAX_WEAPON_SLOTS ||
@@ -428,6 +573,7 @@ void FileWeaponInfo_t::Parse( KeyValues *pKeyValuesData, const char *szWeaponNam
 		}
 		g_bUsedWeaponSlots[iSlot][iPosition] = true;
 	}
+#endif
 #endif
 
 	// Primary ammo used

@@ -465,6 +465,16 @@ int Q_UTF16ToUChar32( const uchar16 *pUTF16, uchar32 &uValueOut, bool &bErrorOut
 #define V_UTF8ToUnicode Q_UTF8ToWString
 #define V_UnicodeToUTF8 Q_WStringToUTF8
 
+// Reentrant strtok
+inline static char* V_strtok_s( char *str, const char *delimiters, char **context )
+{
+#ifdef _MSC_VER
+	return strtok_s( str, delimiters, context );
+#elif defined(POSIX)
+	return strtok_r( str, delimiters, context );
+#endif
+}
+
 
 #ifdef WIN32
 // This function is ill-defined as it relies on the current ANSI code page. Currently Win32 only for tools.

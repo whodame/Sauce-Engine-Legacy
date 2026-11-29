@@ -388,7 +388,7 @@ public:
 		KeyValues *pBonusFiles = m_pKV_SaveData->FindKey( "bonusfiles" );
 		if (!pBonusFiles)
 		{
-			Warning( "Can't find bonus files\n" );
+			DevMsg( 2, "Can't find bonus files\n" );
 			return;
 		}
 
@@ -585,7 +585,7 @@ public:
 		KeyValues *pBonusFiles = m_pKV_SaveData->FindKey( "bonusfiles" );
 		if (!pBonusFiles)
 		{
-			Warning( "Can't find bonus files\n" );
+			DevMsg( 2, "Can't find bonus files\n" );
 			return;
 		}
 

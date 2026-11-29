@@ -49,8 +49,10 @@ public:
 	inline const CHandle<CBaseEntity> &Entity(void) const;
 	inline color32 Color32(void) const					{ return rgbaVal; }
 	inline void Vector3D(Vector &vec) const;
+	inline void Angle3D(QAngle &ang) const;
 
-	fieldtype_t FieldType( void ) { return fieldType; }
+	fieldtype_t FieldType( void ) const { return fieldType; }
+	const char *GetDebug( void ) const;
 
 	void SetBool( bool b ) { bVal = b; fieldType = FIELD_BOOLEAN; }
 	void SetString( string_t str ) { iszVal = str, fieldType = FIELD_STRING; }
@@ -58,12 +60,16 @@ public:
 	void SetFloat( float val ) { flVal = val, fieldType = FIELD_FLOAT; }
 	void SetEntity( CBaseEntity *val );
 	void SetVector3D( const Vector &val ) { vecVal[0] = val[0]; vecVal[1] = val[1]; vecVal[2] = val[2]; fieldType = FIELD_VECTOR; }
+	void SetAngle3D( const QAngle &val ) { vecVal[0] = val[0]; vecVal[1] = val[1]; vecVal[2] = val[2]; fieldType = FIELD_VECTOR; }
 	void SetPositionVector3D( const Vector &val ) { vecVal[0] = val[0]; vecVal[1] = val[1]; vecVal[2] = val[2]; fieldType = FIELD_POSITION_VECTOR; }
 	void SetColor32( color32 val ) { rgbaVal = val; fieldType = FIELD_COLOR32; }
 	void SetColor32( int r, int g, int b, int a ) { rgbaVal.r = r; rgbaVal.g = g; rgbaVal.b = b; rgbaVal.a = a; fieldType = FIELD_COLOR32; }
 	void Set( fieldtype_t ftype, void *data );
 	void SetOther( void *data );
 	bool Convert( fieldtype_t newType );
+#ifdef MAPBASE
+	bool Convert( fieldtype_t newType, CBaseEntity *pSelf, CBaseEntity *pActivator, CBaseEntity *pCaller );
+#endif
 
 	static typedescription_t m_SaveBool[];
 	static typedescription_t m_SaveInt[];
@@ -102,6 +108,20 @@ inline void variant_t::Vector3D(Vector &vec) const
 	else
 	{
 		vec = vec3_origin;
+	}
+}
+
+inline void variant_t::Angle3D(QAngle &ang) const
+{
+	if (( fieldType == FIELD_VECTOR ) || ( fieldType == FIELD_POSITION_VECTOR ))
+	{
+		ang[0] = vecVal[0];
+		ang[1] = vecVal[1];
+		ang[2] = vecVal[2];
+	}
+	else
+	{
+		ang = vec3_angle;
 	}
 }
 

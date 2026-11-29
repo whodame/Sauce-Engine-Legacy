@@ -310,6 +310,16 @@ protected:
 
 	bool	IsActive() { return m_flActiveTime > gpGlobals->curtime ? false : true; }
 
+	inline float	GetForwardSpeed() const
+	{
+#ifdef MAPBASE
+		if (m_flSpeedModifier != 1.0f)
+			return m_flForwardSpeed * m_flSpeedModifier;
+		else
+#endif
+		return m_flForwardSpeed;
+	}
+
 	// INPCInteractive Functions
 	virtual bool	CanInteractWith( CAI_BaseNPC *pUser ) { return true; }
 	virtual	bool	HasBeenInteractedWith()	{ return m_bHackedByAlyx; }
@@ -388,7 +398,11 @@ BEGIN_DATADESC( CNPC_RollerMine )
 	DEFINE_FIELD( m_bBuried, FIELD_BOOLEAN ),
 	DEFINE_FIELD( m_wakeUp, FIELD_BOOLEAN ),
 	DEFINE_FIELD( m_bEmbedOnGroundImpact, FIELD_BOOLEAN ),
+#ifdef MAPBASE
+	DEFINE_KEYFIELD( m_bHackedByAlyx, FIELD_BOOLEAN, "Hacked" ),
+#else
 	DEFINE_FIELD( m_bHackedByAlyx, FIELD_BOOLEAN ),
+#endif
 
 	DEFINE_FIELD( m_bPowerDown,	FIELD_BOOLEAN ),
 	DEFINE_FIELD( m_flPowerDownTime,	FIELD_TIME ),
@@ -543,6 +557,9 @@ void CNPC_RollerMine::Spawn( void )
 	BaseClass::Spawn();
 
 	AddEFlags( EFL_NO_DISSOLVE );
+#ifdef MAPBASE
+	AddEFlags( EFL_NO_MEGAPHYSCANNON_RAGDOLL );
+#endif
 
 	CapabilitiesClear();
 	CapabilitiesAdd( bits_CAP_MOVE_GROUND | bits_CAP_INNATE_RANGE_ATTACK1 | bits_CAP_SQUAD );
@@ -1957,6 +1974,10 @@ void CNPC_RollerMine::NotifyInteraction( CAI_BaseNPC *pUser )
 	// Force the rollermine open here. At very least, this ensures that the 
 	// correct, smaller bounding box is recomputed around it.
 	Open();
+
+#ifdef MAPBASE
+	m_OnHacked.FireOutput(pUser, this);
+#endif
 }
 
 //-----------------------------------------------------------------------------
@@ -2561,6 +2582,12 @@ float CNPC_RollerMine::RollingSpeed()
 		float rollingSpeed = angVel.Length() - 90;
 		rollingSpeed = clamp( rollingSpeed, 1, MAX_ROLLING_SPEED );
 		rollingSpeed *= (1/MAX_ROLLING_SPEED);
+#ifdef MAPBASE
+		if (m_flSpeedModifier != 1.0f)
+		{
+			rollingSpeed *= m_flSpeedModifier;
+		}
+#endif
 		return rollingSpeed;
 	}
 	return 0;

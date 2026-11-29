@@ -61,8 +61,8 @@
 #define	MAX_MAP_BRUSHES					65535
 #define	MAX_MAP_ENTITIES				65536
 #define	MAX_MAP_TEXINFO					32768
-#define MAX_MAP_TEXDATA					8192
-#define MAX_MAP_DISPINFO				8192
+#define MAX_MAP_TEXDATA					32768
+#define MAX_MAP_DISPINFO				32767
 #define MAX_MAP_DISP_VERTS				( MAX_MAP_DISPINFO * ((1<<MAX_MAP_DISP_POWER)+1) * ((1<<MAX_MAP_DISP_POWER)+1) )
 #define MAX_MAP_DISP_TRIS				( (1 << MAX_MAP_DISP_POWER) * (1 << MAX_MAP_DISP_POWER) * 2 )
 #define MAX_DISPVERTS					NUM_DISP_POWER_VERTS( MAX_MAP_DISP_POWER )
@@ -94,7 +94,7 @@
 #define MAX_MAP_CUBEMAPSAMPLES			4096
 #define MAX_MAP_OVERLAYS				8192 
 #define MAX_MAP_WATEROVERLAYS			65536
-#define MAX_MAP_TEXDATA_STRING_DATA		1024000
+#define MAX_MAP_TEXDATA_STRING_DATA		4194304
 #define MAX_MAP_TEXDATA_STRING_TABLE	65536
 // this is stuff for trilist/tristrips, etc.
 #define MAX_MAP_PRIMITIVES				65536
@@ -353,6 +353,9 @@ enum
 	LUMP_FACES_HDR					= 58,	// HDR maps may have different face data.
 	LUMP_MAP_FLAGS                  = 59,   // extended level-wide flags. not present in all levels
 	LUMP_OVERLAY_FADES				= 60,	// Fade distances for overlays
+	LUMP_OVERLAY_SYSTEM_LEVELS		= 61,	// System level thresholds for overlays (CS:GO / L4D2 / Portal 2)
+	LUMP_PHYSLEVEL					= 62,
+	LUMP_DISP_MULTIBLEND			= 63,	// Displacement multiblend info (CS:GO / Alien Swarm / Portal 2)
 };
 
 
@@ -661,6 +664,14 @@ public:
 	float		m_flDist;		// Displacement distances.
 	float		m_flAlpha;		// "per vertex" alpha values.
 };
+
+struct CDispMultiBlend
+{
+	float		m_vMultiBlend[4];		// Layer 0..3 blend weights (sum = 1.0)
+	float		m_vAlphaBlend[4];		// Per-layer alpha blend values
+	Vector		m_vMultiBlendColors[4];	// Per-layer tint colors
+};
+COMPILE_TIME_ASSERT( sizeof( CDispMultiBlend ) == 80 );
 
 #define DISPTRI_TAG_SURFACE			(1<<0)
 #define DISPTRI_TAG_WALKABLE		(1<<1)

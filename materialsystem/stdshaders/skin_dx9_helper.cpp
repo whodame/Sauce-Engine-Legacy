@@ -23,7 +23,7 @@
 
 static ConVar mat_fullbright( "mat_fullbright", "0", FCVAR_CHEAT );
 static ConVar r_lightwarpidentity( "r_lightwarpidentity", "0", FCVAR_CHEAT );
-static ConVar r_rimlight( "r_rimlight", "1", FCVAR_CHEAT );
+static ConVar r_rimlight( "r_rimlight", "1", FCVAR_NONE );
 
 // Textures may be bound to the following samplers:
 //	SHADER_SAMPLER0	 Base (Albedo) / Gloss in alpha
@@ -265,6 +265,11 @@ void DrawSkin_DX9_Internal( CBaseVSShader *pShader, IMaterialVar** params, IShad
 	float fBlendFactor=( info.m_nDetailTextureBlendFactor == -1 )? 1 : params[info.m_nDetailTextureBlendFactor]->GetFloatValue();
 	bool hasDetailTexture = ( info.m_nDetail != -1 ) && params[info.m_nDetail]->IsTexture();
 	int nDetailBlendMode = ( hasDetailTexture && info.m_nDetailTextureCombineMode != -1 ) ? params[info.m_nDetailTextureCombineMode]->GetIntValue() : 0;
+	if ( nDetailBlendMode < 0 || nDetailBlendMode > 6 )
+	{
+		// skin_ps20b.fxc only compiles DETAIL_BLEND_MODE 0..6
+		nDetailBlendMode = 0;
+	}
 
 	bool bBlendTintByBaseAlpha = IsBoolSet( info.m_nBlendTintByBaseAlpha, params ) && !bHasSelfIllum;	// Pixel shader can't do both BLENDTINTBYBASEALPHA and SELFILLUM, so let selfillum win
 
@@ -656,6 +661,9 @@ void DrawSkin_DX9_Internal( CBaseVSShader *pShader, IMaterialVar** params, IShad
 			AssertMsg( !(bWriteDepthToAlpha && bWriteWaterFogToAlpha), "Can't write two values to alpha at the same time." );
 		}
 
+		int nSkinStaticLight = ( !bHasFlashlight && lightState.m_bStaticLightVertex )
+			? ( lightState.m_bStaticLightVertex3 ? 2 : 1 ) : 0;
+
 #ifndef _X360
 		if ( !g_pHardwareConfig->HasFastVertexTextures() )
 #endif
@@ -668,13 +676,14 @@ void DrawSkin_DX9_Internal( CBaseVSShader *pShader, IMaterialVar** params, IShad
 			SET_DYNAMIC_VERTEX_SHADER_COMBO( LIGHTING_PREVIEW, pShaderAPI->GetIntRenderingParameter(INT_RENDERPARM_ENABLE_FIXED_LIGHTING)!=0);
 			SET_DYNAMIC_VERTEX_SHADER_COMBO( COMPRESSED_VERTS, (int)vertexCompression );
 			SET_DYNAMIC_VERTEX_SHADER_COMBO( NUM_LIGHTS, bUseStaticControlFlow ? 0 : lightState.m_nNumLights );
+			SET_DYNAMIC_VERTEX_SHADER_COMBO( STATIC_LIGHT, nSkinStaticLight );
 			SET_DYNAMIC_VERTEX_SHADER( skin_vs20 );
 
 			DECLARE_DYNAMIC_PIXEL_SHADER( skin_ps20b );
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( NUM_LIGHTS, lightState.m_nNumLights );
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( WRITEWATERFOGTODESTALPHA, bWriteWaterFogToAlpha );
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( WRITE_DEPTH_TO_DESTALPHA, bWriteDepthToAlpha );
-			SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo() );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo1( true ) );
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( FLASHLIGHTSHADOWS, bFlashlightShadows );
 			SET_DYNAMIC_PIXEL_SHADER( skin_ps20b );
 		}
@@ -689,13 +698,14 @@ void DrawSkin_DX9_Internal( CBaseVSShader *pShader, IMaterialVar** params, IShad
 			SET_DYNAMIC_VERTEX_SHADER_COMBO( LIGHTING_PREVIEW, pShaderAPI->GetIntRenderingParameter(INT_RENDERPARM_ENABLE_FIXED_LIGHTING)!=0);
 			SET_DYNAMIC_VERTEX_SHADER_COMBO( MORPHING, pShaderAPI->IsHWMorphingEnabled() );
 			SET_DYNAMIC_VERTEX_SHADER_COMBO( COMPRESSED_VERTS, (int)vertexCompression );
+			SET_DYNAMIC_VERTEX_SHADER_COMBO( STATIC_LIGHT, nSkinStaticLight );
 			SET_DYNAMIC_VERTEX_SHADER( skin_vs30 );
 
 			DECLARE_DYNAMIC_PIXEL_SHADER( skin_ps30 );
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( NUM_LIGHTS,  lightState.m_nNumLights );
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( WRITEWATERFOGTODESTALPHA, bWriteWaterFogToAlpha );
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( WRITE_DEPTH_TO_DESTALPHA, bWriteDepthToAlpha );
-			SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo() );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo1( true ) );
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( FLASHLIGHTSHADOWS, bFlashlightShadows );
 			SET_DYNAMIC_PIXEL_SHADER( skin_ps30 );
 
@@ -785,6 +795,73 @@ void DrawSkin_DX9_Internal( CBaseVSShader *pShader, IMaterialVar** params, IShad
 
 				if ( (info.m_nEnvmapFresnel != -1) && params[info.m_nEnvmapFresnel]->IsDefined() )
 					vEnvMapFresnel_SelfIllumMask[0] = params[info.m_nEnvmapFresnel]->GetFloatValue();
+
+				// CS:GO $envmapfresnelminmaxexp: enable Fresnel and respect the max reflectance cap
+				if ( (info.m_nEnvmapFresnelMinMaxExp != -1) && params[info.m_nEnvmapFresnelMinMaxExp]->IsDefined() )
+				{
+					const float *pMinMaxExp = params[info.m_nEnvmapFresnelMinMaxExp]->GetVecValue();
+					if ( vEnvMapFresnel_SelfIllumMask[0] <= 0.0f )
+						vEnvMapFresnel_SelfIllumMask[0] = 1.0f;
+					float flMaxReflect = clamp( pMinMaxExp[1], 0.0f, 1.0f );
+					if ( flMaxReflect < 1.0f )
+					{
+						vEnvMapTint_MaskControl[0] *= flMaxReflect;
+						vEnvMapTint_MaskControl[1] *= flMaxReflect;
+						vEnvMapTint_MaskControl[2] *= flMaxReflect;
+					}
+				}
+
+				// CS:GO $envmaplightscale / $envmaplightscaleminmax: modulate cubemap intensity by local ambient cube luminance
+				if ( (info.m_nEnvmapLightScale != -1) && params[info.m_nEnvmapLightScale]->IsDefined() )
+				{
+					float flEnvmapLightScale = params[info.m_nEnvmapLightScale]->GetFloatValue();
+					if ( flEnvmapLightScale > 0.0f )
+					{
+						float flMin = 0.0f, flMax = 1.0f;
+						if ( (info.m_nEnvmapLightScaleMinMax != -1) && params[info.m_nEnvmapLightScaleMinMax]->IsDefined() )
+						{
+							const float *pMinMax = params[info.m_nEnvmapLightScaleMinMax]->GetVecValue();
+							flMin = pMinMax[0];
+							flMax = pMinMax[1];
+						}
+						float flLum = pShaderAPI->GetAmbientLightCubeLuminance();
+						float flScale = Lerp( clamp( flEnvmapLightScale, 0.0f, 1.0f ), 1.0f, clamp( flLum, flMin, flMax ) );
+						vEnvMapTint_MaskControl[0] *= flScale;
+						vEnvMapTint_MaskControl[1] *= flScale;
+						vEnvMapTint_MaskControl[2] *= flScale;
+					}
+				}
+
+				// Guard against 8-bit LDR cubemap fallbacks getting multiplied by ENV_MAP_SCALE=16 in HDR_TYPE_INTEGER.
+				if ( g_pHardwareConfig->GetHDRType() == HDR_TYPE_INTEGER )
+				{
+					ITexture *pEnvmapTex = params[info.m_nEnvmap]->GetTextureValue();
+					if ( pEnvmapTex )
+					{
+						ImageFormat envFmt = pEnvmapTex->GetImageFormat();
+						bool bIsHDRCubemap = ( envFmt == IMAGE_FORMAT_RGBA16161616F ||
+											   envFmt == IMAGE_FORMAT_RGBA16161616 );
+						if ( !bIsHDRCubemap )
+						{
+							vEnvMapTint_MaskControl[0] *= ( 1.0f / 16.0f );
+							vEnvMapTint_MaskControl[1] *= ( 1.0f / 16.0f );
+							vEnvMapTint_MaskControl[2] *= ( 1.0f / 16.0f );
+						}
+					}
+				}
+
+				// CS:GO $phong + separate $envmapmask / $envmapmaskintintmasktexture fallback:
+				// skin_ps20b lacks a dedicated EnvmapMaskSampler, so without $normalmapalphaenvmapmask / $basealphaenvmapmask an opaque prop would reflect at 100%.
+				if ( ( ( (info.m_nEnvmapMask != -1) && params[info.m_nEnvmapMask]->IsDefined() ) ||
+					   ( (info.m_nEnvmapMaskInTintMaskTexture != -1) && params[info.m_nEnvmapMaskInTintMaskTexture]->GetIntValue() != 0 ) ) &&
+					 !bHasNormalMapAlphaEnvmapMask && !IS_FLAG_SET( MATERIAL_VAR_BASEALPHAENVMAPMASK ) )
+				{
+					if ( vEnvMapFresnel_SelfIllumMask[0] <= 0.0f )
+						vEnvMapFresnel_SelfIllumMask[0] = 1.0f;
+					vEnvMapTint_MaskControl[0] *= 0.25f;
+					vEnvMapTint_MaskControl[1] *= 0.25f;
+					vEnvMapTint_MaskControl[2] *= 0.25f;
+				}
 
 				// Handle mat_fullbright 2 (diffuse lighting only with 50% gamma space basetexture)
 				if( bLightingOnly )

@@ -378,6 +378,12 @@ void CTouchControls::Init()
 	showtexture = hidetexture = resettexture = closetexture = joytexture = 0;
 	configchanged = false;
 
+	if ( !touch_enable.GetBool() )
+	{
+		initialized = false;
+		return;
+	}
+
 	rgba_t color(255, 255, 255, 155);
 
 	AddButton( "look", "", "_look", 0.5, 0, 1, 1, color, 0, 0, 0 );
@@ -627,8 +633,15 @@ void CTouchControls::IN_Look()
 
 void CTouchControls::Frame()
 {
-	if (!initialized)
+	if ( !touch_enable.GetBool() )
 		return;
+
+	if (!initialized)
+	{
+		Init();
+		if (!initialized)
+			return;
+	}
 
 	C_BasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer();
 

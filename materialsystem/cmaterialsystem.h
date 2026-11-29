@@ -502,6 +502,7 @@ public:
 	void									OnThreadEvent( uint32 threadEvent );
 	ShaderAPITextureHandle_t				GetShaderAPITextureBindHandle( ITexture *pTexture, int nFrame, int nTextureChannel ); // JasonM ????
 	uint32_t				GetShaderAPIGLTexture( ITexture *pTexture, int nFrame, int nTextureChannel ); // fuck
+	void *					GetShaderAPID3DTexture( ITexture *pTexture, int nFrame, int nTextureChannel );
 
 
 

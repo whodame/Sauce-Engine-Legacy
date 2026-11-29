@@ -29,6 +29,7 @@
 
 #include "mathlib/polyhedron.h"
 #include "tier1/byteswap.h"
+#include "tier1/utlrbtree.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -131,6 +132,7 @@ public:
 
 	virtual CPhysCollide	*UnserializeCollide( char *pBuffer, int size, int index );
 	virtual void			CollideSetOrthographicAreas( CPhysCollide *pCollide, const Vector &areas );
+	virtual CPhysCollide	*CreateScaledCollide( const CPhysCollide *pCollide, float flScale );
 
 private:
 	void InitBBoxCache();
@@ -1377,6 +1379,98 @@ int	CPhysicsCollision::CollideWrite( char *pDest, CPhysCollide *pCollide, bool b
 CPhysCollide *CPhysicsCollision::UnserializeCollide( char *pBuffer, int size, int index )
 {
 	return CPhysCollide::UnserializeFromBuffer( pBuffer, size, index );
+}
+
+static void ScaleCompactLedgePoints( IVP_Compact_Ledge *pLedge, float flScale, CUtlRBTree<IVP_Compact_Poly_Point *, int> &scaledPoints )
+{
+	if ( !pLedge )
+		return;
+
+	IVP_Compact_Poly_Point *pPoints = pLedge->get_point_array();
+	const IVP_Compact_Triangle *pTris = pLedge->get_first_triangle();
+	int nTris = pLedge->get_n_triangles();
+	for ( int t = 0; t < nTris; ++t )
+	{
+		for ( int e = 0; e < 3; ++e )
+		{
+			IVP_Compact_Poly_Point *pPt = &pPoints[ pTris[t].get_edge( e )->get_start_point_index() ];
+			if ( scaledPoints.Find( pPt ) == scaledPoints.InvalidIndex() )
+			{
+				scaledPoints.Insert( pPt );
+				pPt->k[0] *= flScale;
+				pPt->k[1] *= flScale;
+				pPt->k[2] *= flScale;
+			}
+		}
+	}
+}
+
+static void ScaleLedgetreeNode_r( IVP_Compact_Ledgetree_Node *pNode, float flScale, CUtlRBTree<IVP_Compact_Poly_Point *, int> &scaledPoints )
+{
+	if ( !pNode )
+		return;
+
+	pNode->center.k[0] *= flScale;
+	pNode->center.k[1] *= flScale;
+	pNode->center.k[2] *= flScale;
+	pNode->radius *= flScale;
+
+	// Scale either the terminal ledge or an internal node's outer convex hull ledge.
+	// Note: box_sizes[] are stored relative to node->radius and are invariant under uniform scaling.
+	const IVP_Compact_Ledge *pHull = pNode->get_compact_hull();
+	if ( pHull )
+	{
+		ScaleCompactLedgePoints( const_cast<IVP_Compact_Ledge *>( pHull ), flScale, scaledPoints );
+	}
+
+	if ( !pNode->is_terminal() )
+	{
+		ScaleLedgetreeNode_r( const_cast<IVP_Compact_Ledgetree_Node *>( pNode->left_son() ), flScale, scaledPoints );
+		ScaleLedgetreeNode_r( const_cast<IVP_Compact_Ledgetree_Node *>( pNode->right_son() ), flScale, scaledPoints );
+	}
+}
+
+CPhysCollide *CPhysicsCollision::CreateScaledCollide( const CPhysCollide *pCollide, float flScale )
+{
+	if ( !pCollide || !IsFinite( flScale ) || flScale <= 1e-4f )
+		return NULL;
+
+	const IVP_Compact_Surface *pSrcSurface = pCollide->GetCompactSurface();
+	if ( !pSrcSurface )
+		return NULL;
+
+	int nByteSize = pSrcSurface->byte_size;
+	if ( nByteSize <= (int)sizeof( IVP_Compact_Surface ) )
+		return NULL;
+
+	IVP_Compact_Surface *pScaledSurface = (IVP_Compact_Surface *)ivp_malloc_aligned( nByteSize, 32 );
+	if ( !pScaledSurface )
+		return NULL;
+
+	memcpy( pScaledSurface, pSrcSurface, nByteSize );
+
+	pScaledSurface->mass_center.k[0] *= flScale;
+	pScaledSurface->mass_center.k[1] *= flScale;
+	pScaledSurface->mass_center.k[2] *= flScale;
+
+	float flScaleSq = flScale * flScale;
+	pScaledSurface->rotation_inertia.k[0] *= flScaleSq;
+	pScaledSurface->rotation_inertia.k[1] *= flScaleSq;
+	pScaledSurface->rotation_inertia.k[2] *= flScaleSq;
+
+	pScaledSurface->upper_limit_radius *= flScale;
+
+	const IVP_Compact_Ledgetree_Node *pRoot = pScaledSurface->get_compact_ledge_tree_root();
+	if ( pRoot )
+	{
+		CUtlRBTree<IVP_Compact_Poly_Point *, int> scaledPoints( 0, 64, DefLessFunc( IVP_Compact_Poly_Point * ) );
+		ScaleLedgetreeNode_r( const_cast<IVP_Compact_Ledgetree_Node *>( pRoot ), flScale, scaledPoints );
+	}
+
+	CPhysCollideCompactSurface *pOut = new CPhysCollideCompactSurface( pScaledSurface );
+	pScaledSurface->dummy[0] = pCollide->GetVCollideIndex();
+	pOut->SetOrthographicAreas( pCollide->GetOrthographicAreas() );
+	return pOut;
 }
 
 class CPhysPolysoup

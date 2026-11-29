@@ -73,6 +73,20 @@ BEGIN_VS_SHADER( LightmappedGeneric,
 		SHADER_PARAM( OUTLINESTART1, SHADER_PARAM_TYPE_FLOAT, "0.0", "inner start value for outline")
 		SHADER_PARAM( OUTLINEEND0, SHADER_PARAM_TYPE_FLOAT, "0.0", "inner end value for outline")
 		SHADER_PARAM( OUTLINEEND1, SHADER_PARAM_TYPE_FLOAT, "0.0", "outer end value for outline")
+
+		// CS:GO WorldVertexTransition / *_wvt_patch $NEWLAYERBLENDING parameters
+		SHADER_PARAM( NEWLAYERBLENDING, SHADER_PARAM_TYPE_BOOL, "0", "CS:GO new layer blending mode" )
+		SHADER_PARAM( BLENDSOFTNESS, SHADER_PARAM_TYPE_FLOAT, "0.5", "CS:GO new layer blend softness" )
+		SHADER_PARAM( LAYERBORDERSTRENGTH, SHADER_PARAM_TYPE_FLOAT, "0.0", "CS:GO layer border strength" )
+		SHADER_PARAM( LAYERBORDEROFFSET, SHADER_PARAM_TYPE_FLOAT, "0.0", "CS:GO layer border offset" )
+		SHADER_PARAM( LAYERBORDERSOFTNESS, SHADER_PARAM_TYPE_FLOAT, "0.1", "CS:GO layer border softness" )
+		SHADER_PARAM( LAYERBORDERTINT, SHADER_PARAM_TYPE_COLOR, "[1 1 1]", "CS:GO layer border tint" )
+		SHADER_PARAM( DROPSHADOWOPACITY, SHADER_PARAM_TYPE_FLOAT, "0.0", "CS:GO blend drop shadow opacity" )
+		SHADER_PARAM( DROPSHADOWSCALE, SHADER_PARAM_TYPE_FLOAT, "0.0", "CS:GO blend drop shadow scale" )
+		SHADER_PARAM( DROPSHADOWHIGHLIGHTSCALE, SHADER_PARAM_TYPE_FLOAT, "0.0", "CS:GO blend drop shadow highlight scale" )
+		SHADER_PARAM( DROPSHADOWDEPTHEXAGGERATION, SHADER_PARAM_TYPE_FLOAT, "1.0", "CS:GO blend drop shadow depth exaggeration" )
+		SHADER_PARAM( ENVMAPLIGHTSCALE, SHADER_PARAM_TYPE_FLOAT, "0.0", "CS:GO envmap light scale" )
+		SHADER_PARAM( ENVMAPLIGHTSCALEMINMAX, SHADER_PARAM_TYPE_VEC2, "[0.0 1.0]", "CS:GO envmap light scale min/max" )
 END_SHADER_PARAMS
 
 	void SetupVars( LightmappedGeneric_DX9_Vars_t& info )
@@ -134,6 +148,16 @@ END_SHADER_PARAMS
 		info.m_nOutlineStart1 = OUTLINESTART1;
 		info.m_nOutlineEnd0 = OUTLINEEND0;
 		info.m_nOutlineEnd1 = OUTLINEEND1;
+
+		info.m_nNewLayerBlending = NEWLAYERBLENDING;
+		info.m_nBlendSoftness = BLENDSOFTNESS;
+		info.m_nLayerBorderStrength = LAYERBORDERSTRENGTH;
+		info.m_nLayerBorderOffset = LAYERBORDEROFFSET;
+		info.m_nLayerBorderSoftness = LAYERBORDERSOFTNESS;
+		info.m_nLayerBorderTint = LAYERBORDERTINT;
+		info.m_nDropShadowOpacity = DROPSHADOWOPACITY;
+		info.m_nEnvmapLightScale = ENVMAPLIGHTSCALE;
+		info.m_nEnvmapLightScaleMinMax = ENVMAPLIGHTSCALEMINMAX;
 	}
 
 	SHADER_FALLBACK

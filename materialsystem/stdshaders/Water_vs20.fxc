@@ -1,7 +1,12 @@
 // STATIC: "BASETEXTURE"				"0..1"
 // STATIC: "MULTITEXTURE"				"0..1"
+// STATIC: "FLOWMAP"					"0..1"
+// STATIC: "LIGHTMAPWATERFOG"			"0..1"
 
 // SKIP: $MULTITEXTURE && $BASETEXTURE
+// SKIP: $FLOWMAP && $BASETEXTURE
+// SKIP: $FLOWMAP && $MULTITEXTURE
+// SKIP: $LIGHTMAPWATERFOG && $BASETEXTURE
 
 #include "common_vs_fxc.h"
 
@@ -28,7 +33,7 @@ struct VS_OUTPUT
 	float2 vBumpTexCoord			: TEXCOORD0;
 	float3 vTangentEyeVect			: TEXCOORD1;
 	float4 vReflectXY_vRefractYX	: TEXCOORD2;
-	float  W						: TEXCOORD3;
+	float4 vWorldPos_W				: TEXCOORD3;
 	float4 vProjPos					: TEXCOORD4;
 	float  screenCoord				: TEXCOORD5;
 #if MULTITEXTURE
@@ -37,6 +42,8 @@ struct VS_OUTPUT
 #if BASETEXTURE
 	HALF4 lightmapTexCoord1And2		: TEXCOORD6;
 	HALF4 lightmapTexCoord3			: TEXCOORD7;
+#elif LIGHTMAPWATERFOG
+	HALF2 vLightmapTexCoord			: TEXCOORD7;
 #endif
 	float4 fogFactorW				: COLOR1;
 };
@@ -52,10 +59,6 @@ VS_OUTPUT main( const VS_INPUT v )
 	float4 vProjPos = mul( v.vPos, cModelViewProj );
 	o.vProjPos = o.vProjPos_POSITION = vProjPos;
 
-	// Project tangent basis
-	float2 vProjTangentS = mul( v.vTangentS, cViewProj );
-	float2 vProjTangentT = mul( v.vTangentT, cViewProj );
-
 	// Map projected position to the reflection texture
 	float2 vReflectPos;
 	vReflectPos = (vProjPos.xy + vProjPos.w) * 0.5f;
@@ -68,12 +71,13 @@ VS_OUTPUT main( const VS_INPUT v )
 
 	// Reflection transform
 	o.vReflectXY_vRefractYX = float4( vReflectPos.x, vReflectPos.y, vRefractPos.y, vRefractPos.x );
-	o.W = vProjPos.w;
-	
+
 	o.screenCoord = vProjPos.x;
 
 	// Compute fog based on the position
 	float3 vWorldPos = mul( v.vPos, cModel[0] );
+	o.vWorldPos_W = float4( vWorldPos, vProjPos.w );
+
 	o.fogFactorW = CalcFog( vWorldPos, vProjPos, FOGTYPE_RANGE );
 #if !defined( _X360 )
 	o.vFog = o.fogFactorW;
@@ -86,16 +90,22 @@ VS_OUTPUT main( const VS_INPUT v )
 	o.vTangentEyeVect.y = dot( vWorldEyeVect, v.vTangentT );
 	o.vTangentEyeVect.z = dot( vWorldEyeVect, vObjNormal );
 
-	// Tranform bump coordinates
+#if FLOWMAP
+	// Flowmap uses brush base texture coordinates directly
+	o.vBumpTexCoord = v.vBaseTexCoord.xy;
+#else
+	// Transform bump coordinates
 	o.vBumpTexCoord.x = dot( v.vBaseTexCoord, cBumpTexCoordTransform[0] );
 	o.vBumpTexCoord.y = dot( v.vBaseTexCoord, cBumpTexCoordTransform[1] );
-	float f45x=v.vBaseTexCoord.x+v.vBaseTexCoord.y;
-	float f45y=v.vBaseTexCoord.y-v.vBaseTexCoord.x;
+#endif
+
 #if MULTITEXTURE
-	o.vExtraBumpTexCoord.x=f45x*0.1+TexOffsets.x;
-	o.vExtraBumpTexCoord.y=f45y*0.1+TexOffsets.y;
-	o.vExtraBumpTexCoord.z=v.vBaseTexCoord.y*0.45+TexOffsets.z;
-	o.vExtraBumpTexCoord.w=v.vBaseTexCoord.x*0.45+TexOffsets.w;
+	float f45x = v.vBaseTexCoord.x + v.vBaseTexCoord.y;
+	float f45y = v.vBaseTexCoord.y - v.vBaseTexCoord.x;
+	o.vExtraBumpTexCoord.x = f45x * 0.1 + TexOffsets.x;
+	o.vExtraBumpTexCoord.y = f45y * 0.1 + TexOffsets.y;
+	o.vExtraBumpTexCoord.z = v.vBaseTexCoord.y * 0.45 + TexOffsets.z;
+	o.vExtraBumpTexCoord.w = v.vBaseTexCoord.x * 0.45 + TexOffsets.w;
 #endif
 
 #if BASETEXTURE
@@ -109,9 +119,9 @@ VS_OUTPUT main( const VS_INPUT v )
 	o.lightmapTexCoord1And2.z = lightmapTexCoord2.y;
 
 	o.lightmapTexCoord3.xy = lightmapTexCoord3;
+#elif LIGHTMAPWATERFOG
+	o.vLightmapTexCoord = v.vLightmapTexCoord;
 #endif
 
 	return o;
 }
-
-

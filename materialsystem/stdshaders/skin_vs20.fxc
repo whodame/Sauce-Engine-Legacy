@@ -10,6 +10,7 @@
 //  DYNAMIC: "LIGHTING_PREVIEW"			"0..0" [XBOX]
 //  DYNAMIC: "MORPHING"					"0..1" [vs30]
 //  DYNAMIC: "NUM_LIGHTS"				"0..2" [vs20]
+//  DYNAMIC: "STATIC_LIGHT"				"0..2"
 
 // If using static control flow on Direct3D, we should use the NUM_LIGHTS=0 combo
 //  SKIP: $USE_STATIC_CONTROL_FLOW && ( $NUM_LIGHTS > 0 ) [vs20]
@@ -28,7 +29,7 @@ const float4 cDetailTexCoordTransform[2]	: register( SHADER_SPECIFIC_CONST_4 );
 const float3 cMorphTargetTextureDim			: register( SHADER_SPECIFIC_CONST_6 );
 const float4 cMorphSubrect					: register( SHADER_SPECIFIC_CONST_7 );
 
-sampler2D morphSampler : register( D3DVERTEXTEXTURESAMPLER0, s0 );
+sampler2D morphSampler : register( s0 );
 #endif
 
 
@@ -44,6 +45,8 @@ struct VS_INPUT
 	float4 vNormal					: NORMAL;
 	float4 vColor					: COLOR0;
 	float3 vSpecular				: COLOR1;
+	float3 vStaticLight1			: COLOR2;
+	float3 vStaticLight2			: COLOR3;
 	// make these float2's and stick the [n n 0 1] in the dot math.
 	float4 vTexCoord0				: TEXCOORD0;
 	float4 vTexCoord1				: TEXCOORD1;
@@ -71,13 +74,14 @@ struct VS_OUTPUT
 #endif
 	// Stuff that is seen by the pixel shader
 	float4 baseTexCoord				: TEXCOORD0;			// includes detail tex coord
-	float3 lightAtten				: TEXCOORD1;
-	float3 worldVertToEyeVector		: TEXCOORD2;
-	float3x3 tangentSpaceTranspose	: TEXCOORD3;
-	//	     second row				: TEXCOORD4;
-	//	     third row				: TEXCOORD5;
+	float4 lightAtten				: TEXCOORD1;			// xyz=atten0..2, w=static1.r
+	float4 worldVertToEyeVector		: TEXCOORD2;			// xyz=eyeDir, w=static1.g
+	float4 tangentSpaceTranspose0	: TEXCOORD3;			// xyz=row0, w=static1.b
+	float4 tangentSpaceTranspose1	: TEXCOORD4;			// xyz=row1, w=static2.r
+	float4 tangentSpaceTranspose2	: TEXCOORD5;			// xyz=row2, w=static2.g
 	float4 worldPos_atten3			: TEXCOORD6;
 	float4 projPos_fWrinkleWeight	: TEXCOORD7;
+	float4 vStaticLight0			: COLOR0;				// rgb=static0, a=static2.b
 };
 
 //-----------------------------------------------------------------------------
@@ -132,7 +136,7 @@ VS_OUTPUT main( const VS_INPUT v )
 	o.worldPos_atten3.xyz = worldPos;
 
 	// Needed for specular
-	o.worldVertToEyeVector = VSHADER_VECT_SCALE * (cEyePos - worldPos);
+	o.worldVertToEyeVector.xyz = VSHADER_VECT_SCALE * (cEyePos - worldPos);
 
 	// Compute bumped lighting
 	// FIXME: We shouldn't have to compute this for unlit materials
@@ -165,9 +169,37 @@ VS_OUTPUT main( const VS_INPUT v )
 	o.baseTexCoord.w = dot( v.vTexCoord0, cDetailTexCoordTransform[1] );
 
 	// Tangent space transform
-	o.tangentSpaceTranspose[0] = float3( worldTangentS.x, worldTangentT.x, worldNormal.x );
-	o.tangentSpaceTranspose[1] = float3( worldTangentS.y, worldTangentT.y, worldNormal.y );
-	o.tangentSpaceTranspose[2] = float3( worldTangentS.z, worldTangentT.z, worldNormal.z );
+	o.tangentSpaceTranspose0.xyz = float3( worldTangentS.x, worldTangentT.x, worldNormal.x );
+	o.tangentSpaceTranspose1.xyz = float3( worldTangentS.y, worldTangentT.y, worldNormal.y );
+	o.tangentSpaceTranspose2.xyz = float3( worldTangentS.z, worldTangentT.z, worldNormal.z );
+
+	// Per-vertex baked static prop lighting (1-color or CS:GO 3-basis).
+#if ( STATIC_LIGHT == 1 )
+	float3 vStaticLin0 = pow( max( saturate( v.vSpecular.rgb ), 1e-5f ), 2.2f );
+	o.vStaticLight0 = float4( vStaticLin0, vStaticLin0.b );
+	o.lightAtten.w = vStaticLin0.r;
+	o.worldVertToEyeVector.w = vStaticLin0.g;
+	o.tangentSpaceTranspose0.w = vStaticLin0.b;
+	o.tangentSpaceTranspose1.w = vStaticLin0.r;
+	o.tangentSpaceTranspose2.w = vStaticLin0.g;
+#elif ( STATIC_LIGHT == 2 )
+	float3 vStaticLin0 = pow( max( saturate( v.vSpecular.rgb ), 1e-5f ), 2.2f );
+	float3 vStaticLin1 = pow( max( saturate( v.vStaticLight1.rgb ), 1e-5f ), 2.2f );
+	float3 vStaticLin2 = pow( max( saturate( v.vStaticLight2.rgb ), 1e-5f ), 2.2f );
+	o.vStaticLight0 = float4( vStaticLin0, vStaticLin2.b );
+	o.lightAtten.w = vStaticLin1.r;
+	o.worldVertToEyeVector.w = vStaticLin1.g;
+	o.tangentSpaceTranspose0.w = vStaticLin1.b;
+	o.tangentSpaceTranspose1.w = vStaticLin2.r;
+	o.tangentSpaceTranspose2.w = vStaticLin2.g;
+#else
+	o.vStaticLight0 = float4( 0.0f, 0.0f, 0.0f, 0.0f );
+	o.lightAtten.w = 0.0f;
+	o.worldVertToEyeVector.w = 0.0f;
+	o.tangentSpaceTranspose0.w = 0.0f;
+	o.tangentSpaceTranspose1.w = 0.0f;
+	o.tangentSpaceTranspose2.w = 0.0f;
+#endif
 
 	return o;
 }

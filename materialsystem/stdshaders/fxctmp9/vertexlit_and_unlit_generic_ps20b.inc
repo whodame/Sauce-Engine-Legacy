@@ -305,7 +305,10 @@ public:
 	int GetIndex() const
 	{
 		Assert( m_bDETAILTEXTURE && m_bCUBEMAP && m_bDIFFUSELIGHTING && m_bENVMAPMASK && m_bBASEALPHAENVMAPMASK && m_bSELFILLUM && m_bVERTEXCOLOR && m_bFLASHLIGHT && m_bSELFILLUM_ENVMAPMASK_ALPHA && m_bDETAIL_BLEND_MODE && m_bSEAMLESS_BASE && m_bSEAMLESS_DETAIL && m_bDISTANCEALPHA && m_bDISTANCEALPHAFROMDETAIL && m_bSOFT_MASK && m_bOUTLINE && m_bOUTER_GLOW && m_bFLASHLIGHTDEPTHFILTERMODE && m_bDEPTHBLEND && m_bBLENDTINTBYBASEALPHA && m_bSRGB_INPUT_ADAPTER && m_bCUBEMAP_SPHERE_LEGACY );
-		return ( 6 * m_nDETAILTEXTURE ) + ( 12 * m_nCUBEMAP ) + ( 24 * m_nDIFFUSELIGHTING ) + ( 48 * m_nENVMAPMASK ) + ( 96 * m_nBASEALPHAENVMAPMASK ) + ( 192 * m_nSELFILLUM ) + ( 384 * m_nVERTEXCOLOR ) + ( 768 * m_nFLASHLIGHT ) + ( 1536 * m_nSELFILLUM_ENVMAPMASK_ALPHA ) + ( 3072 * m_nDETAIL_BLEND_MODE ) + ( 30720 * m_nSEAMLESS_BASE ) + ( 61440 * m_nSEAMLESS_DETAIL ) + ( 122880 * m_nDISTANCEALPHA ) + ( 245760 * m_nDISTANCEALPHAFROMDETAIL ) + ( 491520 * m_nSOFT_MASK ) + ( 983040 * m_nOUTLINE ) + ( 1966080 * m_nOUTER_GLOW ) + ( 3932160 * m_nFLASHLIGHTDEPTHFILTERMODE ) + ( 11796480 * m_nDEPTHBLEND ) + ( 23592960 * m_nBLENDTINTBYBASEALPHA ) + ( 47185920 * m_nSRGB_INPUT_ADAPTER ) + ( 94371840 * m_nCUBEMAP_SPHERE_LEGACY ) + 0;
+		static int s_nDyn = 0;
+		if ( !s_nDyn ) s_nDyn = ShaderLib_GetVCSDynamicCombos( "vertexlit_and_unlit_generic_ps20b", false, 18 );
+		int nDyn = s_nDyn ? s_nDyn : 18;
+		return nDyn * ( ( 1 * m_nDETAILTEXTURE ) + ( 2 * m_nCUBEMAP ) + ( 4 * m_nDIFFUSELIGHTING ) + ( 8 * m_nENVMAPMASK ) + ( 16 * m_nBASEALPHAENVMAPMASK ) + ( 32 * m_nSELFILLUM ) + ( 64 * m_nVERTEXCOLOR ) + ( 128 * m_nFLASHLIGHT ) + ( 256 * m_nSELFILLUM_ENVMAPMASK_ALPHA ) + ( 512 * m_nDETAIL_BLEND_MODE ) + ( 5120 * m_nSEAMLESS_BASE ) + ( 10240 * m_nSEAMLESS_DETAIL ) + ( 20480 * m_nDISTANCEALPHA ) + ( 40960 * m_nDISTANCEALPHAFROMDETAIL ) + ( 81920 * m_nSOFT_MASK ) + ( 163840 * m_nOUTLINE ) + ( 327680 * m_nOUTER_GLOW ) + ( 655360 * m_nFLASHLIGHTDEPTHFILTERMODE ) + ( 1966080 * m_nDEPTHBLEND ) + ( 3932160 * m_nBLENDTINTBYBASEALPHA ) + ( 7864320 * m_nSRGB_INPUT_ADAPTER ) + ( 15728640 * m_nCUBEMAP_SPHERE_LEGACY ) + 0 );
 	}
 };
 
@@ -314,13 +317,24 @@ public:
 
 class vertexlit_and_unlit_generic_ps20b_Dynamic_Index
 {
+	unsigned int m_nPIXELFOGTYPE : 2;
 	unsigned int m_nLIGHTING_PREVIEW : 2;
 	unsigned int m_nFLASHLIGHTSHADOWS : 2;
 #ifdef _DEBUG
+	bool m_bPIXELFOGTYPE : 1;
 	bool m_bLIGHTING_PREVIEW : 1;
 	bool m_bFLASHLIGHTSHADOWS : 1;
 #endif	// _DEBUG
 public:
+	void SetPIXELFOGTYPE( int i )
+	{
+		Assert( i >= 0 && i <= 2 );
+		m_nPIXELFOGTYPE = i;
+#ifdef _DEBUG
+		m_bPIXELFOGTYPE = true;
+#endif	// _DEBUG
+	}
+
 	void SetLIGHTING_PREVIEW( int i )
 	{
 		Assert( i >= 0 && i <= 2 );
@@ -341,9 +355,11 @@ public:
 
 	vertexlit_and_unlit_generic_ps20b_Dynamic_Index( )
 	{
+		m_nPIXELFOGTYPE = 0;
 		m_nLIGHTING_PREVIEW = 0;
 		m_nFLASHLIGHTSHADOWS = 0;
 #ifdef _DEBUG
+		m_bPIXELFOGTYPE = false;
 		m_bLIGHTING_PREVIEW = false;
 		m_bFLASHLIGHTSHADOWS = false;
 #endif	// _DEBUG
@@ -351,12 +367,18 @@ public:
 
 	int GetIndex() const
 	{
-		Assert( m_bLIGHTING_PREVIEW && m_bFLASHLIGHTSHADOWS );
-		return ( 1 * m_nLIGHTING_PREVIEW ) + ( 3 * m_nFLASHLIGHTSHADOWS ) + 0;
+		Assert( m_bPIXELFOGTYPE && m_bLIGHTING_PREVIEW && m_bFLASHLIGHTSHADOWS );
+		static int s_nDyn = 0;
+		if ( !s_nDyn ) s_nDyn = ShaderLib_GetVCSDynamicCombos( "vertexlit_and_unlit_generic_ps20b", false, 18 );
+		int nDyn = s_nDyn ? s_nDyn : 18;
+		if ( nDyn <= 6 )
+		{
+			return ( 1 * m_nLIGHTING_PREVIEW ) + ( 3 * m_nFLASHLIGHTSHADOWS ) + 0;
+		}
+		return ( 1 * m_nPIXELFOGTYPE ) + ( 3 * m_nLIGHTING_PREVIEW ) + ( 9 * m_nFLASHLIGHTSHADOWS ) + 0;
 	}
 };
 
-#define shaderDynamicTest_vertexlit_and_unlit_generic_ps20b psh_forgot_to_set_dynamic_LIGHTING_PREVIEW + psh_forgot_to_set_dynamic_FLASHLIGHTSHADOWS
+#define shaderDynamicTest_vertexlit_and_unlit_generic_ps20b psh_forgot_to_set_dynamic_PIXELFOGTYPE + psh_forgot_to_set_dynamic_LIGHTING_PREVIEW + psh_forgot_to_set_dynamic_FLASHLIGHTSHADOWS
 
-
-#endif	// VERTEXLIT_AND_UNLIT_GENERIC_PS20B_H
+#endif

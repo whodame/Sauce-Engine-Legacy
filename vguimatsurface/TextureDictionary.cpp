@@ -455,6 +455,8 @@ void CMatSystemTexture::SetTextureRGBA( const char *rgba, int wide, int tall, Im
 		pVMTKeyValues->SetInt( "$ignorez", 1 );
 		pVMTKeyValues->SetInt( "$no_fullbright", 1 );
 		pVMTKeyValues->SetInt( "$translucent", 1 );
+		pVMTKeyValues->SetInt( "$nodebugoverride", 1 );
+		pVMTKeyValues->SetInt( "$nocull", 1 );
 		pVMTKeyValues->SetString( "$basetexture", pTextureName );
 
 		IMaterial *pMaterial = g_pMaterialSystem->CreateMaterial( pTextureName, pVMTKeyValues );

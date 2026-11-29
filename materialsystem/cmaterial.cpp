@@ -1152,6 +1152,50 @@ bool CMaterial::ParseMaterialFlag( KeyValues* pParseValue, IMaterialVar* pFlagVa
 
 
 ConVar mat_reduceparticles( "mat_reduceparticles",  "0", FCVAR_ALLOWED_IN_COMPETITIVE );
+ConVar mat_vmt_gpu_level( "mat_vmt_gpu_level", "3", FCVAR_NONE, "GPU level (0-3) evaluated for CS:GO/L4D2 VMT GPU>=/GPU< conditionals." );
+ConVar mat_vmt_cpu_level( "mat_vmt_cpu_level", "2", FCVAR_NONE, "CPU level (0-2) evaluated for VMT CPU>=/CPU< conditionals." );
+ConVar mat_vmt_mem_level( "mat_vmt_mem_level", "2", FCVAR_NONE, "Memory level (0-2) evaluated for VMT MEM>=/MEM< conditionals." );
+
+static bool EvaluateNumericVmtCondition( const char *pCond, const char *pPrefix, int nCurrentVal, bool *pbOutResult )
+{
+	size_t nPrefixLen = strlen( pPrefix );
+	if ( Q_strnicmp( pCond, pPrefix, (int)nPrefixLen ) != 0 )
+		return false;
+
+	const char *pOp = pCond + nPrefixLen;
+	while ( *pOp == ' ' || *pOp == '\t' )
+		++pOp;
+
+	int nOpType = 0; // 1:<, 2:<=, 3:>, 4:>=, 5:==, 6:!=
+	if ( pOp[0] == '>' && pOp[1] == '=' )      { nOpType = 4; pOp += 2; }
+	else if ( pOp[0] == '<' && pOp[1] == '=' ) { nOpType = 2; pOp += 2; }
+	else if ( pOp[0] == '!' && pOp[1] == '=' ) { nOpType = 6; pOp += 2; }
+	else if ( pOp[0] == '=' && pOp[1] == '=' ) { nOpType = 5; pOp += 2; }
+	else if ( pOp[0] == '=' )                  { nOpType = 5; pOp += 1; }
+	else if ( pOp[0] == '>' )                  { nOpType = 3; pOp += 1; }
+	else if ( pOp[0] == '<' )                  { nOpType = 1; pOp += 1; }
+	else
+		return false;
+
+	while ( *pOp == ' ' || *pOp == '\t' )
+		++pOp;
+	if ( !*pOp )
+		return false;
+
+	int nTargetVal = atoi( pOp );
+	bool bMatched = false;
+	switch ( nOpType )
+	{
+	case 1: bMatched = ( nCurrentVal <  nTargetVal ); break;
+	case 2: bMatched = ( nCurrentVal <= nTargetVal ); break;
+	case 3: bMatched = ( nCurrentVal >  nTargetVal ); break;
+	case 4: bMatched = ( nCurrentVal >= nTargetVal ); break;
+	case 5: bMatched = ( nCurrentVal == nTargetVal ); break;
+	case 6: bMatched = ( nCurrentVal != nTargetVal ); break;
+	}
+	*pbOutResult = bMatched;
+	return true;
+}
 
 bool CMaterial::ShouldSkipVar( KeyValues *pVar, bool *pWasConditional )
 {
@@ -1168,7 +1212,8 @@ bool CMaterial::ShouldSkipVar( KeyValues *pVar, bool *pWasConditional )
 		*pWasConditional = true;
 		// parse the conditional part
 		char pszConditionName[256];
-		V_strncpy( pszConditionName, pVarName, 1+pQuestion-pVarName );
+		size_t nCondCopyLen = MIN( sizeof( pszConditionName ), (size_t)( pQuestion - pVarName ) + 1 );
+		V_strncpy( pszConditionName, pVarName, (int)nCondCopyLen );
 		char const *pCond = pszConditionName;
 		bool bToggle = false;
 		if ( pCond[0] == '!' )
@@ -1177,6 +1222,7 @@ bool CMaterial::ShouldSkipVar( KeyValues *pVar, bool *pWasConditional )
 			bToggle = true;
 		}
 
+		bool bNumericMatched = false;
 		if ( ! stricmp( pCond, "lowfill" ) )
 		{
 			bShouldSkip = !mat_reduceparticles.GetBool();
@@ -1189,17 +1235,65 @@ bool CMaterial::ShouldSkipVar( KeyValues *pVar, bool *pWasConditional )
 		{
 			bShouldSkip = ( !HardwareConfig()->UsesSRGBCorrectBlending() );
 		}
-		else if ( ! stricmp( pCond, "ldr" ) )
+		else if ( ! stricmp( pCond, "ldr" ) || ! stricmp( pCond, "no_hdr" ) )
 		{
 			bShouldSkip = ( HardwareConfig()->GetHDRType() != HDR_TYPE_NONE );
 		}
-		else if ( ! stricmp( pCond, "360" ) )
+		else if ( ! stricmp( pCond, "360" ) || ! stricmp( pCond, "x360" ) )
 		{
 			bShouldSkip = !IsX360();
 		}
-		else if ( ! stricmp( pCond, "gameconsole" ) )
+		else if ( ! stricmp( pCond, "gameconsole" ) || ! stricmp( pCond, "console" ) || ! stricmp( pCond, "ps3" ) )
 		{
 			bShouldSkip = !IsGameConsole();
+		}
+		else if ( EvaluateNumericVmtCondition( pCond, "gpu", mat_vmt_gpu_level.GetInt(), &bNumericMatched ) )
+		{
+			bShouldSkip = !bNumericMatched;
+		}
+		else if ( EvaluateNumericVmtCondition( pCond, "cpu", mat_vmt_cpu_level.GetInt(), &bNumericMatched ) )
+		{
+			bShouldSkip = !bNumericMatched;
+		}
+		else if ( EvaluateNumericVmtCondition( pCond, "mem", mat_vmt_mem_level.GetInt(), &bNumericMatched ) )
+		{
+			bShouldSkip = !bNumericMatched;
+		}
+		else if ( EvaluateNumericVmtCondition( pCond, "dx", HardwareConfig()->GetDXSupportLevel(), &bNumericMatched ) )
+		{
+			bShouldSkip = !bNumericMatched;
+		}
+		else if ( ! stricmp( pCond, "win32" ) || ! stricmp( pCond, "windows" ) || ! stricmp( pCond, "pc" ) )
+		{
+			bShouldSkip = !IsWindows();
+		}
+		else if ( ! stricmp( pCond, "posix" ) || ! stricmp( pCond, "linux" ) )
+		{
+			bShouldSkip = !IsLinux();
+		}
+		else if ( ! stricmp( pCond, "osx" ) || ! stricmp( pCond, "macos" ) )
+		{
+			bShouldSkip = !IsOSX();
+		}
+		else if ( ! stricmp( pCond, "dx9" ) || ! stricmp( pCond, "ps2b" ) || ! stricmp( pCond, "highend" ) )
+		{
+			bShouldSkip = ( HardwareConfig()->GetDXSupportLevel() < 90 );
+		}
+		else if ( ! stricmp( pCond, "ps30" ) || ! stricmp( pCond, "shaders30" ) )
+		{
+			bShouldSkip = ( HardwareConfig()->GetDXSupportLevel() < 95 );
+		}
+		else if ( ! stricmp( pCond, "dx8" ) || ! stricmp( pCond, "dx7" ) || ! stricmp( pCond, "dx6" ) || ! stricmp( pCond, "lowend" ) )
+		{
+			bShouldSkip = true;
+		}
+		else if ( ! stricmp( pCond, "cstrike" ) || ! stricmp( pCond, "csgo" ) || ! stricmp( pCond, "l4d" ) || ! stricmp( pCond, "l4d2" ) || ! stricmp( pCond, "portal2" ) )
+		{
+			bShouldSkip = true;
+		}
+		else if ( ! stricmp( pCond, "hl2" ) || ! stricmp( pCond, "episodic" ) )
+		{
+			bShouldSkip = false;
 		}
 		else
 		{
@@ -1442,7 +1536,251 @@ static KeyValues *FindBuiltinFallbackBlock( char const *pShaderName, KeyValues *
 
 inline const char *MissingShaderName()
 {
-	return (IsWindows() && !IsEmulatingGL()) ? "Wireframe_DX8" : "Wireframe_DX9";
+	return "Wireframe_DX9";
+}
+
+static IShader *FindShaderWithDX9Fallback( const char *pShaderName, char *pResolvedBuf, int nBufSize )
+{
+	IShader *pShader = ShaderSystem()->FindShader( pShaderName );
+	if ( pShader || !pShaderName )
+		return pShader;
+
+	// Only stdshader_dx9 is shipped; map legacy *_DX6 / *_DX7 / *_DX8 / *_DX80 / *_DX81
+	// shader names to their DX9 base shader name before falling back to Wireframe_DX9.
+	static const char *s_LegacySuffixes[] = { "_DX81", "_DX80", "_DX8", "_DX7", "_DX6", "_DX60" };
+	int nLen = Q_strlen( pShaderName );
+	for ( int i = 0; i < ARRAYSIZE( s_LegacySuffixes ); ++i )
+	{
+		int nSufLen = Q_strlen( s_LegacySuffixes[i] );
+		if ( nLen > nSufLen && Q_stricmp( pShaderName + nLen - nSufLen, s_LegacySuffixes[i] ) == 0 )
+		{
+			int nBaseLen = nLen - nSufLen;
+			if ( nBaseLen < nBufSize )
+			{
+				Q_strncpy( pResolvedBuf, pShaderName, nBaseLen + 1 );
+				pShader = ShaderSystem()->FindShader( pResolvedBuf );
+				if ( pShader )
+					return pShader;
+				// Also try explicit _DX9 suffix (e.g. Sky_DX6 -> Sky_DX9)
+				Q_strncat( pResolvedBuf, "_DX9", nBufSize );
+				pShader = ShaderSystem()->FindShader( pResolvedBuf );
+				if ( pShader )
+					return pShader;
+			}
+			break;
+		}
+	}
+
+	// Map newer-BSP (CS:GO / L4D2 / Portal 2 / GMod / Strata) shader names to working HL2 DX9 equivalents
+	struct ShaderAlias_t { const char *pFrom; const char *pTo; };
+	static const ShaderAlias_t s_CrossGameAliases[] =
+	{
+		{ "Lightmapped4WayBlend",    "Lightmapped_4WayBlend" },
+		{ "Lightmapped_4WayBlend",   "WorldVertexTransition" },
+		{ "SplineRope",              "Cable" },
+		{ "Character",               "VertexLitGeneric" },
+		{ "Infected",                "VertexLitGeneric" },
+		{ "CustomHero",              "VertexLitGeneric" },
+		{ "CustomWeapon",            "VertexLitGeneric" },
+		{ "SolidEnergy",             "UnlitGeneric" },
+		{ "Black",                   "UnlitGeneric" },
+		{ "LightmappedUnlit",        "UnlitGeneric" },
+		{ "Projected",               "DecalModulate" },
+		{ "Water_DX9_HDR",           "Water" },
+		{ "Water_DX90",              "Water" },
+		{ "Refract_DX90",            "Refract" },
+		{ "Sky",                     "Sky_DX9" },
+		{ "WindowImposter",          "WindowImposter_DX90" },
+	};
+	for ( int i = 0; i < ARRAYSIZE( s_CrossGameAliases ); ++i )
+	{
+		if ( Q_stricmp( pShaderName, s_CrossGameAliases[i].pFrom ) == 0 )
+		{
+			pShader = ShaderSystem()->FindShader( s_CrossGameAliases[i].pTo );
+			if ( pShader )
+			{
+				Q_strncpy( pResolvedBuf, s_CrossGameAliases[i].pTo, nBufSize );
+				return pShader;
+			}
+		}
+	}
+
+	return NULL;
+}
+
+//-----------------------------------------------------------------------------
+// CS:GO UnlitGeneric $gradientmodulation procedural gradient synthesizer
+//-----------------------------------------------------------------------------
+class CCSGOGradientTextureRegenerator : public ITextureRegenerator
+{
+public:
+	struct Stop_t
+	{
+		float r, g, b, pos;
+	};
+	Stop_t m_Stops[3];
+
+	virtual void RegenerateTextureBits( ITexture *pTexture, IVTFTexture *pVTFTexture, Rect_t *pRect )
+	{
+		int nWidth = pVTFTexture->Width();
+		int nHeight = pVTFTexture->Height();
+		unsigned char *pImageData = pVTFTexture->ImageData( 0, 0, 0 );
+		if ( !pImageData || nWidth <= 0 || nHeight <= 0 )
+			return;
+
+		for ( int y = 0; y < nHeight; ++y )
+		{
+			float t = ( nHeight > 1 ) ? ( (float)y / (float)( nHeight - 1 ) ) : 0.0f;
+			float r, g, b;
+			if ( t <= m_Stops[0].pos )
+			{
+				r = m_Stops[0].r; g = m_Stops[0].g; b = m_Stops[0].b;
+			}
+			else if ( t <= m_Stops[1].pos )
+			{
+				float denom = m_Stops[1].pos - m_Stops[0].pos;
+				float f = ( denom > 1e-4f ) ? clamp( ( t - m_Stops[0].pos ) / denom, 0.0f, 1.0f ) : 1.0f;
+				r = Lerp( f, m_Stops[0].r, m_Stops[1].r );
+				g = Lerp( f, m_Stops[0].g, m_Stops[1].g );
+				b = Lerp( f, m_Stops[0].b, m_Stops[1].b );
+			}
+			else if ( t <= m_Stops[2].pos )
+			{
+				float denom = m_Stops[2].pos - m_Stops[1].pos;
+				float f = ( denom > 1e-4f ) ? clamp( ( t - m_Stops[1].pos ) / denom, 0.0f, 1.0f ) : 1.0f;
+				r = Lerp( f, m_Stops[1].r, m_Stops[2].r );
+				g = Lerp( f, m_Stops[1].g, m_Stops[2].g );
+				b = Lerp( f, m_Stops[1].b, m_Stops[2].b );
+			}
+			else
+			{
+				r = m_Stops[2].r; g = m_Stops[2].g; b = m_Stops[2].b;
+			}
+
+			unsigned char cr = (unsigned char)clamp( (int)( r * 255.0f + 0.5f ), 0, 255 );
+			unsigned char cg = (unsigned char)clamp( (int)( g * 255.0f + 0.5f ), 0, 255 );
+			unsigned char cb = (unsigned char)clamp( (int)( b * 255.0f + 0.5f ), 0, 255 );
+			unsigned char *pRow = pImageData + y * nWidth * 4;
+			for ( int x = 0; x < nWidth; ++x )
+			{
+				pRow[x * 4 + 0] = cb;
+				pRow[x * 4 + 1] = cg;
+				pRow[x * 4 + 2] = cr;
+				pRow[x * 4 + 3] = 255;
+			}
+		}
+	}
+
+	virtual void Release()
+	{
+		delete this;
+	}
+};
+
+static bool ParseCSGOGradientStop( const char *pStr, CCSGOGradientTextureRegenerator::Stop_t &outStop, float flDefaultPos )
+{
+	if ( !pStr || !pStr[0] )
+		return false;
+
+	bool bCurly = ( strchr( pStr, '{' ) != NULL );
+	const char *p = pStr;
+	while ( *p && ( *p == ' ' || *p == '\t' || *p == '{' || *p == '[' ) )
+		++p;
+
+	float v[4] = { 1.0f, 1.0f, 1.0f, flDefaultPos };
+	int n = sscanf( p, "%f %f %f %f", &v[0], &v[1], &v[2], &v[3] );
+	if ( n < 3 )
+		return false;
+
+	if ( bCurly || v[0] > 1.0f || v[1] > 1.0f || v[2] > 1.0f || ( n >= 4 && v[3] > 1.0f ) )
+	{
+		outStop.r = clamp( v[0] / 255.0f, 0.0f, 1.0f );
+		outStop.g = clamp( v[1] / 255.0f, 0.0f, 1.0f );
+		outStop.b = clamp( v[2] / 255.0f, 0.0f, 1.0f );
+		outStop.pos = ( n >= 4 ) ? clamp( v[3] / 255.0f, 0.0f, 1.0f ) : flDefaultPos;
+	}
+	else
+	{
+		outStop.r = clamp( v[0], 0.0f, 1.0f );
+		outStop.g = clamp( v[1], 0.0f, 1.0f );
+		outStop.b = clamp( v[2], 0.0f, 1.0f );
+		outStop.pos = ( n >= 4 ) ? clamp( v[3], 0.0f, 1.0f ) : flDefaultPos;
+	}
+	return true;
+}
+
+static void ApplyCSGOGradientModulation( KeyValues &keyValues, const char *pMaterialName )
+{
+	if ( keyValues.GetInt( "$gradientmodulation", 0 ) == 0 )
+		return;
+
+	const char *pStop0 = keyValues.GetString( "$gradientcolorstop0", NULL );
+	const char *pStop1 = keyValues.GetString( "$gradientcolorstop1", NULL );
+	const char *pStop2 = keyValues.GetString( "$gradientcolorstop2", NULL );
+	if ( !pStop0 && !pStop1 && !pStop2 )
+		return;
+
+	CCSGOGradientTextureRegenerator::Stop_t stops[3] =
+	{
+		{ 1.0f, 1.0f, 1.0f, 0.0f },
+		{ 1.0f, 1.0f, 1.0f, 0.5f },
+		{ 1.0f, 1.0f, 1.0f, 1.0f }
+	};
+	bool bHas0 = ParseCSGOGradientStop( pStop0, stops[0], 0.0f );
+	bool bHas1 = ParseCSGOGradientStop( pStop1, stops[1], 0.5f );
+	bool bHas2 = ParseCSGOGradientStop( pStop2, stops[2], 1.0f );
+	if ( !bHas0 && !bHas1 && !bHas2 )
+		return;
+	if ( !bHas1 ) stops[1] = bHas0 ? stops[0] : stops[2];
+	if ( !bHas0 ) stops[0] = stops[1];
+	if ( !bHas2 ) stops[2] = stops[1];
+
+	char szTexName[MAX_PATH];
+	Q_snprintf( szTexName, sizeof( szTexName ), "__csgo_grad_%s", pMaterialName ? pMaterialName : "unnamed" );
+	Q_strlower( szTexName );
+	for ( char *c = szTexName; *c; ++c )
+	{
+		if ( *c == '/' || *c == '\\' || *c == ' ' || *c == ':' )
+			*c = '_';
+	}
+
+	if ( TextureManager() && !TextureManager()->IsTextureLoaded( szTexName ) )
+	{
+		CCSGOGradientTextureRegenerator *pRegen = new CCSGOGradientTextureRegenerator;
+		pRegen->m_Stops[0] = stops[0];
+		pRegen->m_Stops[1] = stops[1];
+		pRegen->m_Stops[2] = stops[2];
+
+		ITextureInternal *pTex = TextureManager()->CreateProceduralTexture(
+			szTexName,
+			TEXTURE_GROUP_SKYBOX,
+			4, 256, 1,
+			IMAGE_FORMAT_BGRA8888,
+			TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | TEXTUREFLAGS_NOMIP | TEXTUREFLAGS_NOLOD | TEXTUREFLAGS_SRGB,
+			pRegen );
+		if ( pTex )
+		{
+			pTex->Download();
+		}
+		else
+		{
+			pRegen->Release();
+			return;
+		}
+	}
+
+	const char *pBaseTex = keyValues.GetString( "$basetexture", "" );
+	if ( !pBaseTex[0] || Q_stricmp( pBaseTex, "white" ) == 0 || Q_stricmp( pBaseTex, "vgui/white" ) == 0 )
+	{
+		keyValues.SetString( "$basetexture", szTexName );
+	}
+	else if ( !keyValues.GetString( "$detail", NULL ) )
+	{
+		keyValues.SetString( "$detail", szTexName );
+		keyValues.SetFloat( "$detailscale", 1.0f );
+		keyValues.SetInt( "$detailblendmode", 0 );
+		keyValues.SetFloat( "$detailblendfactor", 1.0f );
+	}
 }
 
 //-----------------------------------------------------------------------------
@@ -1472,6 +1810,11 @@ KeyValues* CMaterial::InitializeShader( KeyValues &keyValues, KeyValues &patchKe
 		pShaderName = szShaderName;
 	}
 
+	if ( Q_stricmp( pShaderName, "UnlitGeneric" ) == 0 )
+	{
+		ApplyCSGOGradientModulation( *pCurrentFallback, GetName() );
+	}
+
 	IShader* pShader;
 	IMaterialVar* ppVars[256];
 	char pFallbackShaderNameBuf[256];
@@ -1480,11 +1823,17 @@ KeyValues* CMaterial::InitializeShader( KeyValues &keyValues, KeyValues &patchKe
 	bool modelDefault = false;
 
 	// Keep going until there's no more fallbacks...
+	char szMappedShaderName[256];
 	while( true )
 	{
+		szMappedShaderName[0] = '\0';
 		// Find the shader for this material. Note that this may not be
 		// the actual shader we use due to fallbacks...
-		pShader = ShaderSystem()->FindShader( pShaderName );
+		pShader = FindShaderWithDX9Fallback( pShaderName, szMappedShaderName, sizeof( szMappedShaderName ) );
+		if ( pShader && szMappedShaderName[0] && ShaderSystem()->FindShader( pShaderName ) == NULL )
+		{
+			pShaderName = szMappedShaderName;
+		}
 		if ( !pShader )
 		{
 			if ( g_pShaderDevice->IsUsingGraphics() )
@@ -1495,6 +1844,10 @@ KeyValues* CMaterial::InitializeShader( KeyValues &keyValues, KeyValues &patchKe
 
 			pShaderName = MissingShaderName();
 			pShader = ShaderSystem()->FindShader( pShaderName );
+			if ( !pShader )
+			{
+				pShader = ShaderSystem()->FindShader( "Wireframe" );
+			}
 
 			if ( !HushAsserts() )
 			{
@@ -1558,6 +1911,17 @@ KeyValues* CMaterial::InitializeShader( KeyValues &keyValues, KeyValues &patchKe
 		// because we're about to delete all materialvars
 		Q_strncpy( pFallbackShaderNameBuf, pShaderName, 256 );
 		pShaderName = pFallbackShaderNameBuf;
+
+		// If the requested fallback shader (e.g. legacy *_DX8/*_DX6) is not available in
+		// loaded shader DLLs, avoid looping or dropping to a broken/wireframe shader when
+		// the current DX9 shader itself is valid.
+		char szProbeMapped[256];
+		szProbeMapped[0] = '\0';
+		IShader *pFallbackProbe = FindShaderWithDX9Fallback( pShaderName, szProbeMapped, sizeof( szProbeMapped ) );
+		if ( !pFallbackProbe || pFallbackProbe == pShader )
+		{
+			break;
+		}
 
 		// Remember the model flag if we're on dx7 or higher...
 		if (HardwareConfig()->SupportsVertexAndPixelShaders())
@@ -3458,6 +3822,40 @@ bool AccumulateRecursiveVmtPatches( KeyValues &patchKeyValuesOut, KeyValues **pp
 		CUtlString includeFileName( pIncludeFileName ); // copy off the string before we clear the keyvalues it lives in
 		pCurrentKeyValues->Clear();
 		bool bSuccess = pCurrentKeyValues->LoadFromFile( g_pFullFileSystem, includeFileName, pPathID );
+		if ( !bSuccess )
+		{
+			// Newer games (CS:GO / L4D2 / Portal 2 / GMod) sometimes write $include paths in forms
+			// the stock loader rejects: backslashes, no extension, no "materials/" prefix, leading slash.
+			char szVariant[MAX_PATH];
+			V_strncpy( szVariant, includeFileName.String(), sizeof( szVariant ) );
+			V_FixSlashes( szVariant, '/' );
+			const char *pStart = szVariant;
+			while ( *pStart == '/' )
+				pStart++;
+
+			char szBase[MAX_PATH];
+			V_strncpy( szBase, pStart, sizeof( szBase ) );
+			if ( V_stricmp( V_GetFileExtension( szBase ) ? V_GetFileExtension( szBase ) : "", "vmt" ) != 0 )
+				V_strncat( szBase, ".vmt", sizeof( szBase ) );
+
+			char szTry[MAX_PATH];
+			for ( int nVariant = 0; nVariant < 2 && !bSuccess; nVariant++ )
+			{
+				if ( nVariant == 0 )
+					V_strncpy( szTry, szBase, sizeof( szTry ) );
+				else if ( V_strnicmp( szBase, "materials/", 10 ) != 0 )
+					V_snprintf( szTry, sizeof( szTry ), "materials/%s", szBase );
+				else
+					break;
+
+				pCurrentKeyValues->Clear();
+				if ( pCurrentKeyValues->LoadFromFile( g_pFullFileSystem, szTry, pPathID ) )
+				{
+					includeFileName = szTry;
+					bSuccess = true;
+				}
+			}
+		}
 		if( bSuccess )
 		{
 			if ( pIncludes )
@@ -3512,6 +3910,42 @@ void ExpandPatchFile( KeyValues& keyValues, KeyValues &patchKeyValues, const cha
 		bool bSuccess = AccumulateRecursiveVmtPatches( patchKeyValues, &pNonPatchKeyValues, keyValues, pPathID, pIncludes );
 		if ( !bSuccess )
 		{
+			// The $include target is missing (typically a material from a game we don't own).
+			// Instead of leaving a shader named "patch" (which falls back to Wireframe_DX9 white
+			// wireframe), rebuild either a usable LightmappedGeneric material when the patch
+			// provides its own $basetexture, or the standard pink-black error checkerboard.
+			KeyValues *pInsert = patchKeyValues.FindKey( "insert" );
+			KeyValues *pReplace = patchKeyValues.FindKey( "replace" );
+			bool bHasTexture = ( pInsert && pInsert->FindKey( "$basetexture" ) ) || ( pReplace && pReplace->FindKey( "$basetexture" ) );
+			if ( bHasTexture )
+			{
+				KeyValues *pRebuilt = new KeyValues( "LightmappedGeneric" );
+				if ( pInsert )
+				{
+					for ( KeyValues *pKV = pInsert->GetFirstSubKey(); pKV; pKV = pKV->GetNextKey() )
+						pRebuilt->AddSubKey( pKV->MakeCopy() );
+				}
+				if ( pReplace )
+				{
+					for ( KeyValues *pKV = pReplace->GetFirstSubKey(); pKV; pKV = pKV->GetNextKey() )
+					{
+						pRebuilt->RemoveSubKey( pRebuilt->FindKey( pKV->GetName() ) );
+						pRebuilt->AddSubKey( pKV->MakeCopy() );
+					}
+				}
+				keyValues = *pRebuilt;
+				pRebuilt->deleteThis();
+			}
+			else
+			{
+				KeyValues *pError = new KeyValues( "UnlitGeneric" );
+				pError->SetInt( "$model", 1 );
+				pError->SetFloat( "$decalscale", 0.05f );
+				pError->SetString( "$basetexture", "error" );
+				keyValues = *pError;
+				pError->deleteThis();
+			}
+			patchKeyValues.Clear();
 			return;
 		}
 	}

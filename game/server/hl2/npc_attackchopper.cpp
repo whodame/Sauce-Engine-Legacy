@@ -42,6 +42,11 @@
 #include "physics_bone_follower.h"
 #endif // HL2_EPISODIC
 
+#ifdef MAPBASE
+#include "filters.h"
+#include "ai_hint.h"
+#endif
+
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
@@ -115,6 +120,9 @@ static const char *s_pChunkModelName[CHOPPER_MAX_CHUNKS] =
 #define SF_HELICOPTER_IGNORE_AVOID_FORCES	0x00080000
 #define SF_HELICOPTER_AGGRESSIVE			0x00100000
 #define SF_HELICOPTER_LONG_SHADOW			0x00200000
+#ifdef MAPBASE
+#define SF_HELICOPTER_AIM_WITH_GUN_OFF		0x00400000
+#endif
 
 #define CHOPPER_SLOW_BOMB_SPEED	250
 
@@ -157,6 +165,15 @@ ConVar	g_helicopter_bullrush_mega_bomb_health( "g_helicopter_bullrush_mega_bomb_
 
 ConVar	g_helicopter_bomb_danger_radius( "g_helicopter_bomb_danger_radius", "120" );
 
+#ifdef MAPBASE
+ConVar	g_helicopter_crashpoint_nearest( "g_helicopter_crashpoint_nearest", "1", 0, "Selects the nearest crash point instead of just the first in the entity list." );
+
+#ifdef HL2_EPISODIC
+ConVar	g_helicopter_phys_follow_while_crashing( "g_helicopter_phys_follow_while_crashing", "0", 0, "Allows the phys_bone_followers to follow the helicopter while flying to crash point" );
+#endif
+
+#endif
+
 Activity ACT_HELICOPTER_DROP_BOMB;
 Activity ACT_HELICOPTER_CRASHING;
 
@@ -184,7 +201,60 @@ enum
 
 #define GRENADE_HELICOPTER_MODEL "models/combine_helicopter/helicopter_bomb01.mdl"
 
+#ifdef MAPBASE
+//-----------------------------------------------------------------------------
+// Purpose: 
+//-----------------------------------------------------------------------------
+class CTargetHelicopterCrash : public CPointEntity
+{
+	DECLARE_CLASS( CTargetHelicopterCrash, CPointEntity );
+public:
+	DECLARE_DATADESC();	
+
+	void	InputEnable( inputdata_t &inputdata )
+	{
+		m_bDisabled = false;
+	}
+	void	InputDisable( inputdata_t &inputdata )
+	{
+		m_bDisabled = true;
+	}
+	bool	IsDisabled( void )
+	{
+		return m_bDisabled;
+	}
+	void	HelicopterCrashedOnTarget( CBaseHelicopter *pChopper )
+	{
+		m_OnCrashed.FireOutput( pChopper, this );
+	}
+	void	HelicopterAcquiredCrashTarget( CBaseHelicopter *pChopper )
+	{
+		m_OnBeginCrash.FireOutput( pChopper, this );
+	}
+
+private:
+	bool			m_bDisabled;
+
+	COutputEvent	m_OnCrashed;
+	COutputEvent	m_OnBeginCrash;
+};
+
+LINK_ENTITY_TO_CLASS( info_target_helicopter_crash, CTargetHelicopterCrash );
+
+BEGIN_DATADESC( CTargetHelicopterCrash )
+	DEFINE_FIELD( m_bDisabled, FIELD_BOOLEAN ),
+
+	// Inputs
+	DEFINE_INPUTFUNC( FIELD_VOID, "Enable", InputEnable ),
+	DEFINE_INPUTFUNC( FIELD_VOID, "Disable", InputDisable ),
+
+	// Outputs
+	DEFINE_OUTPUT( m_OnCrashed,			"OnCrashed" ),
+	DEFINE_OUTPUT( m_OnBeginCrash,			"OnBeginCrash" ),
+END_DATADESC()
+#else
 LINK_ENTITY_TO_CLASS( info_target_helicopter_crash, CPointEntity );
+#endif
 
 
 //------------------------------------------------------------------------------
@@ -347,6 +417,10 @@ protected:
 
 	void	CollisionCallback( CHelicopterChunk *pCaller );
 
+#ifdef MAPBASE
+	void	InputFallApart( inputdata_t &inputdata );
+#endif
+
 	void	FallThink( void );
 
 	bool	m_bLanded;
@@ -488,6 +562,13 @@ private:
 	// Death, etc.
 	void	InputSelfDestruct( inputdata_t &inputdata );
 
+#ifdef MAPBASE
+	// This is identical to SelfDestruct, except the helicopter won't throw out chunks while flying to a crash point.
+	// This input is meant to be used when the pilot is killed and there's nothing wrong with the helicopter itself.
+	// If there are no crash points, the helicopter will explode in place as normal.
+	void	InputSelfDestructNoFX( inputdata_t &inputdata );
+#endif
+
 	// Enemy visibility check
 	CBaseEntity *FindTrackBlocker( const Vector &vecViewPoint, const Vector &vecTargetPos );
 
@@ -511,6 +592,9 @@ private:
 
 	// Various states of the helicopter firing...
 	bool PoseGunTowardTargetDirection( const Vector &vTargetDir );
+#ifdef MAPBASE
+	float GetGunPoseSpeed() const;
+#endif
 
 	// Compute the position to fire at (vehicle + non-vehicle case)
 	void ComputeFireAtPosition( Vector *pVecActualTargetPosition );
@@ -521,6 +605,17 @@ private:
 	bool DoGunCharging( );
 	bool DoGunFiring( const Vector &vBasePos, const Vector &vGunDir, const Vector &vecFireAtPosition );
 	void FireElectricityGun( );
+
+#ifdef MAPBASE
+	// Idle aiming
+	bool FindIdleAimTarget();
+	bool ValidIdleAimTarget( CBaseEntity *pAimTarget );
+
+	bool FValidateHintType( CAI_Hint *pHint );
+
+	inline CBaseEntity *GetIdleAimTarget() const { return m_hIdleAimTarget; }
+	inline void SetIdleAimTarget( CBaseEntity *pNewAimTarget ) { m_hIdleAimTarget = pNewAimTarget; }
+#endif
 
 	// Chooses a point within the circle of death to fire in
 	void PickDirectionToCircleOfDeath( const Vector &vBasePos, const Vector &vecFireAtPosition, Vector *pResult );
@@ -640,6 +735,9 @@ private:
 	void SpotlightShutdown();
 
 	CBaseEntity *GetCrashPoint()	{ return m_hCrashPoint.Get(); }
+#ifdef MAPBASE
+	CBaseEntity *FindCrashPoint();
+#endif
 
 private:
 	enum
@@ -710,6 +808,17 @@ private:
 	bool		m_bBombsExplodeOnContact;
 	bool		m_bNonCombat;
 
+#ifdef MAPBASE
+	bool		m_bIdleAimAround;
+	EHANDLE		m_hIdleAimTarget;
+	Vector		m_vecIdleAimDir;
+	float		m_flNextIdleAimTime;
+
+	bool		m_bDisableSmokeTrails;
+	bool		m_bDisableCorpses;
+	bool		m_bDisableExplosions;
+#endif
+
 	int			m_nNearShots;
 	int			m_nMaxNearShots;
 
@@ -760,8 +869,13 @@ private:
 	CSoundPatch	*m_pGunFiringSound;
 
 	// Outputs
+#ifndef MAPBASE
 	COutputInt	m_OnHealthChanged;
+#endif
 	COutputEvent m_OnShotDown;
+#ifdef MAPBASE
+	COutputEHANDLE m_OutBomb;
+#endif
 
 	// Crashing
 	EHANDLE		m_hCrashPoint;
@@ -842,6 +956,19 @@ BEGIN_DATADESC( CNPC_AttackHelicopter )
 	DEFINE_KEYFIELD( m_flMaxSpeed,		FIELD_FLOAT, "PatrolSpeed" ),
 	DEFINE_KEYFIELD( m_bNonCombat,		FIELD_BOOLEAN,	"NonCombat" ),
 
+#ifdef MAPBASE
+	DEFINE_KEYFIELD( m_flFieldOfView,	FIELD_FLOAT, "FieldOfView" ),
+
+	DEFINE_KEYFIELD( m_bIdleAimAround, FIELD_BOOLEAN, "IdleAimAround" ),
+	DEFINE_FIELD( m_hIdleAimTarget, FIELD_EHANDLE ),
+	DEFINE_FIELD( m_vecIdleAimDir, FIELD_VECTOR ),
+	DEFINE_FIELD( m_flNextIdleAimTime, FIELD_TIME ),
+
+	DEFINE_KEYFIELD( m_bDisableSmokeTrails, FIELD_BOOLEAN, "DisableSmokeTrails" ),
+	DEFINE_KEYFIELD( m_bDisableCorpses, FIELD_BOOLEAN, "DisableCorpses" ),
+	DEFINE_KEYFIELD( m_bDisableExplosions, FIELD_BOOLEAN, "DisableExplosions" ),
+#endif
+
 	DEFINE_FIELD( m_hCrashPoint,		FIELD_EHANDLE ),
 
 	DEFINE_INPUTFUNC( FIELD_VOID, "ResetIdleTime", InputResetIdleTime ),
@@ -866,7 +993,9 @@ BEGIN_DATADESC( CNPC_AttackHelicopter )
 	DEFINE_INPUTFUNC( FIELD_VOID, "StartContinuousShooting", InputStartContinuousShooting ),
 	DEFINE_INPUTFUNC( FIELD_VOID, "StartFastShooting", InputStartFastShooting ),
 	DEFINE_INPUTFUNC( FIELD_VOID, "GunOff", InputGunOff ),
+#ifndef MAPBASE // This has been added to all NPCs. npc_helicopter overrides it with its original function, but the datadesc entry isn't needed anymore.
 	DEFINE_INPUTFUNC( FIELD_FLOAT, "SetHealthFraction", InputSetHealthFraction ),
+#endif
 	DEFINE_INPUTFUNC( FIELD_VOID, "StartBombExplodeOnContact", InputStartBombExplodeOnContact ),
 	DEFINE_INPUTFUNC( FIELD_VOID, "StopBombExplodeOnContact", InputStopBombExplodeOnContact ),
 
@@ -874,12 +1003,20 @@ BEGIN_DATADESC( CNPC_AttackHelicopter )
 	DEFINE_INPUTFUNC( FIELD_VOID, "EnablePathVisibilityTests", InputEnablePathVisibilityTests ),
 
 	DEFINE_INPUTFUNC( FIELD_VOID, "SelfDestruct", InputSelfDestruct ),
+#ifdef MAPBASE
+	DEFINE_INPUTFUNC( FIELD_VOID, "SelfDestructNoFX", InputSelfDestructNoFX ),
+#endif
 
 	DEFINE_THINKFUNC( BlinkLightsThink ),
 	DEFINE_THINKFUNC( SpotlightThink ),
 
+#ifndef MAPBASE
 	DEFINE_OUTPUT( m_OnHealthChanged, "OnHealthChanged" ),
+#endif
 	DEFINE_OUTPUT( m_OnShotDown, "OnShotDown" ),
+#ifdef MAPBASE
+	DEFINE_OUTPUT( m_OutBomb, "OutBomb" ),
+#endif
 
 END_DATADESC()
 
@@ -893,6 +1030,9 @@ CNPC_AttackHelicopter::CNPC_AttackHelicopter() :
 	m_bBombsExplodeOnContact( false )
 {
 	m_flMaxSpeed = 0;
+#ifdef MAPBASE
+	m_flFieldOfView = -1.0; // 360 degrees
+#endif
 }
 
 CNPC_AttackHelicopter::~CNPC_AttackHelicopter(void)
@@ -937,6 +1077,13 @@ void CNPC_AttackHelicopter::Precache( void )
 {
 	BaseClass::Precache();
 
+#ifdef MAPBASE
+	if ( GetModelName() != NULL_STRING )
+	{
+		PrecacheModel( STRING(GetModelName()) );
+	}
+	else
+#endif
 	if ( !HasSpawnFlags(SF_HELICOPTER_ELECTRICAL_DRONE) )
 	{
 		PrecacheModel( CHOPPER_MODEL_NAME );
@@ -1038,6 +1185,13 @@ void CNPC_AttackHelicopter::Spawn( void )
 	m_bBombingSuppressed = false;
 	m_bIgnorePathVisibilityTests = false;
 
+#ifdef MAPBASE
+	if ( GetModelName() != NULL_STRING )
+	{
+		SetModel( STRING(GetModelName()) );
+	}
+	else
+#endif
 	if ( !HasSpawnFlags(SF_HELICOPTER_ELECTRICAL_DRONE) )
 	{
 		SetModel( CHOPPER_MODEL_NAME );
@@ -1070,6 +1224,11 @@ void CNPC_AttackHelicopter::Spawn( void )
 
 	SetPauseState( PAUSE_NO_PAUSE );
 
+#ifdef MAPBASE
+	if (m_iHealth != 0)
+		m_iMaxHealth = m_iHealth;
+	else
+#endif
 	m_iMaxHealth = m_iHealth = sk_helicopter_health.GetInt();
 	
 	m_flMaxSpeed = flLoadedSpeed;
@@ -1081,7 +1240,9 @@ void CNPC_AttackHelicopter::Spawn( void )
 
 	m_nGrenadeCount = CHOPPER_BOMB_DROP_COUNT;
 
+#ifndef MAPBASE // Moved to constructor because this is a keyvalue now
 	m_flFieldOfView = -1.0; // 360 degrees
+#endif
 	m_flIdleTimeDelay = 0.0f;
 	m_iAmmoType = GetAmmoDef()->Index("HelicopterGun"); 
 
@@ -1594,6 +1755,21 @@ void CNPC_AttackHelicopter::InputSelfDestruct( inputdata_t &inputdata )
 	CTakeDamageInfo info( this, this, Vector(0, 0, 1), WorldSpaceCenter(), GetMaxHealth(), CLASS_MISSILE );
 	TakeDamage( info );
 }
+
+#ifdef MAPBASE
+//------------------------------------------------------------------------------
+//------------------------------------------------------------------------------
+void CNPC_AttackHelicopter::InputSelfDestructNoFX( inputdata_t &inputdata )
+{
+	m_bDisableSmokeTrails = true;
+	m_bDisableCorpses = true;
+	m_bDisableExplosions = true;
+
+	m_lifeState = LIFE_ALIVE; // Force to die properly.
+	CTakeDamageInfo info( this, this, Vector(0, 0, 1), WorldSpaceCenter(), GetMaxHealth(), CLASS_MISSILE );
+	TakeDamage( info );
+}
+#endif
 
 //-----------------------------------------------------------------------------
 // For scripted times where it *has* to shoot
@@ -2219,6 +2395,20 @@ bool CNPC_AttackHelicopter::PoseGunTowardTargetDirection( const Vector &vTargetD
 
 
 //------------------------------------------------------------------------------
+// Various states of the helicopter firing...
+//------------------------------------------------------------------------------
+float CNPC_AttackHelicopter::GetGunPoseSpeed() const
+{
+#ifdef MAPBASE
+	if (m_bIdleAimAround && !GetEnemy())
+		return 4.0f;
+#endif
+
+	return 12.0f;
+}
+
+
+//------------------------------------------------------------------------------
 // Compute the enemy position (non-vehicle case)
 //------------------------------------------------------------------------------
 void CNPC_AttackHelicopter::ComputeFireAtPosition( Vector *pVecActualTargetPosition )
@@ -2310,6 +2500,87 @@ bool CNPC_AttackHelicopter::DoGunIdle( const Vector &vGunDir, const Vector &vTar
 
 	return true;	
 }
+
+
+#ifdef MAPBASE
+//-----------------------------------------------------------------------------
+// Finds an idle aim target. Based on CNPC_PlayerCompanion code
+//-----------------------------------------------------------------------------
+bool CNPC_AttackHelicopter::FindIdleAimTarget()
+{
+	CAI_Hint *pHint;
+	CHintCriteria hintCriteria;
+	CBaseEntity *pPriorAimTarget = GetIdleAimTarget();
+
+	hintCriteria.SetHintType( HINT_WORLD_VISUALLY_INTERESTING );
+	hintCriteria.SetFlag( bits_HINT_NODE_VISIBLE | bits_HINT_NODE_IN_VIEWCONE | bits_HINT_NPC_IN_NODE_FOV | bits_HINT_NODE_USE_GROUP | bits_HINT_NODE_NEAREST );
+	hintCriteria.AddIncludePosition( GetAbsOrigin(), CHOPPER_MAX_GUN_DIST );
+	pHint = CAI_HintManager::FindHint( this, hintCriteria );
+
+	if( pHint )
+	{
+		if ( !ValidIdleAimTarget( pHint ) )
+		{
+			return false;
+		}
+
+		if ( pHint != pPriorAimTarget )
+		{
+			// Notify of the change.
+			SetIdleAimTarget( pHint );
+			return true;
+		}
+	}
+
+	// Didn't find an aim target, or found the same one.
+	return false;
+}
+
+//-----------------------------------------------------------------------------
+// Finds an idle aim target. Based on CNPC_PlayerCompanion code
+//-----------------------------------------------------------------------------
+bool CNPC_AttackHelicopter::ValidIdleAimTarget( CBaseEntity *pAimTarget )
+{
+	Vector vecTargetOrigin = pAimTarget->GetAbsOrigin();
+
+	Vector vBasePos;
+	GetAttachment( m_nGunBaseAttachment, vBasePos );
+
+	if ( vecTargetOrigin.z > vBasePos.z || (vecTargetOrigin - vBasePos).Length() < 128.0f )
+	{
+		// Too close!
+		return false;
+	}
+
+	trace_t tr;
+	UTIL_TraceLine( vBasePos, vecTargetOrigin, MASK_BLOCKLOS, this, COLLISION_GROUP_NONE, &tr );
+
+	if ( tr.fraction < 1.0f && tr.m_pEnt != pAimTarget )
+	{
+		// No LOS
+		return false;
+	}
+
+	return true;
+}
+
+//-----------------------------------------------------------------------------
+//-----------------------------------------------------------------------------
+bool CNPC_AttackHelicopter::FValidateHintType( CAI_Hint *pHint )
+{
+	switch( pHint->HintType() )
+	{
+	case HINT_WORLD_VISUALLY_INTERESTING:
+		return true;
+		break;
+
+	default:
+		break;
+	}
+
+	return BaseClass::FValidateHintType( pHint );
+}
+#endif
 
 
 //------------------------------------------------------------------------------
@@ -2789,6 +3060,10 @@ CGrenadeHelicopter *CNPC_AttackHelicopter::SpawnBombEntity( const Vector &vecPos
 		pGrenade->SetCollisionObject( pBoneFollower );
 	}
 #endif // HL2_EPISODIC
+
+#ifdef MAPBASE
+	m_OutBomb.Set(pGrenade, pGrenade, this);
+#endif
 
 	return pGrenade;
 }
@@ -3475,9 +3750,16 @@ void CNPC_AttackHelicopter::TraceAttack( const CTakeDamageInfo &info, const Vect
 	// Take no damage from trace attacks unless it's blast damage. RadiusDamage() sometimes calls
 	// TraceAttack() as a means for delivering blast damage. Usually when the explosive penetrates
 	// the target. (RPG missiles do this sometimes).
+#ifdef MAPBASE
+	if ( ( info.GetDamageType() & DMG_AIRBOAT ) || 
+		 ( info.GetInflictor()->Classify() == CLASS_MISSILE ) || 
+		 ( info.GetAttacker()->Classify() == CLASS_MISSILE ) ||
+		 m_bAllowAnyDamage )
+#else
 	if ( ( info.GetDamageType() & DMG_AIRBOAT ) || 
 		 ( info.GetInflictor()->Classify() == CLASS_MISSILE ) || 
 		 ( info.GetAttacker()->Classify() == CLASS_MISSILE ) )
+#endif
 	{
 		BaseClass::BaseClass::TraceAttack( info, vecDir, ptr, pAccumulator );
 	}
@@ -3490,7 +3772,11 @@ void CNPC_AttackHelicopter::TraceAttack( const CTakeDamageInfo &info, const Vect
 int CNPC_AttackHelicopter::OnTakeDamage( const CTakeDamageInfo &info )
 {
 	// We don't take blast damage from anything but the airboat or missiles (or myself!)
+#ifdef MAPBASE
+	if( info.GetInflictor() != this && !m_bAllowAnyDamage )
+#else
 	if( info.GetInflictor() != this )
+#endif
 	{
 		if ( ( ( info.GetDamageType() & DMG_AIRBOAT ) == 0 ) && 
 			( info.GetInflictor()->Classify() != CLASS_MISSILE ) && 
@@ -3587,12 +3873,20 @@ int CNPC_AttackHelicopter::OnTakeDamage_Alive( const CTakeDamageInfo &info )
 			}
 		}
 
+#ifdef MAPBASE
+		if ( ShouldTriggerDamageEffect( nPrevHealth, MAX_SMOKE_TRAILS ) && !m_bDisableSmokeTrails )
+#else
 		if ( ShouldTriggerDamageEffect( nPrevHealth, MAX_SMOKE_TRAILS ) )
+#endif
 		{
 			AddSmokeTrail( info.GetDamagePosition() );
 		}
 
+#ifdef MAPBASE
+		if ( ShouldTriggerDamageEffect( nPrevHealth, MAX_CORPSES ) && !m_bDisableCorpses )
+#else
 		if ( ShouldTriggerDamageEffect( nPrevHealth, MAX_CORPSES ) )
+#endif
 		{
 			if ( nPrevHealth != GetMaxHealth() )
 			{
@@ -3600,17 +3894,23 @@ int CNPC_AttackHelicopter::OnTakeDamage_Alive( const CTakeDamageInfo &info )
 			}
 		}
 
+#ifdef MAPBASE
+		if ( ShouldTriggerDamageEffect( nPrevHealth, MAX_EXPLOSIONS ) && !m_bDisableExplosions )
+#else
 		if ( ShouldTriggerDamageEffect( nPrevHealth, MAX_EXPLOSIONS ) )
+#endif
 		{
 			ExplodeAndThrowChunk( info.GetDamagePosition() );
 		}
 
+#ifndef MAPBASE // We need to make sure the base OnHealthChanged works with helicopters
 		int nPrevPercent = (int)(100.0f * nPrevHealth / GetMaxHealth());
 		int nCurrPercent = (int)(100.0f * GetHealth() / GetMaxHealth());
 		if (( (nPrevPercent + 9) / 10 ) != ( (nCurrPercent + 9) / 10 ))
 		{
 			m_OnHealthChanged.Set( nCurrPercent, this, this );
 		}
+#endif
 	}
 
 	return nRetVal;
@@ -3707,6 +4007,46 @@ void Chopper_BecomeChunks( CBaseEntity *pChopper )
 }
 
 //-----------------------------------------------------------------------------
+// Purpose: Find a valid crash point
+//-----------------------------------------------------------------------------
+CBaseEntity *CNPC_AttackHelicopter::FindCrashPoint()
+{
+#ifdef MAPBASE
+	float flNearest = MAX_TRACE_LENGTH * MAX_TRACE_LENGTH;
+	CTargetHelicopterCrash *pNearest = NULL;
+	CBaseEntity *pEnt = NULL;
+	while( (pEnt = gEntList.FindEntityByClassname(pEnt, "info_target_helicopter_crash")) != NULL )
+	{
+		CTargetHelicopterCrash *pCrashTarget = assert_cast<CTargetHelicopterCrash*>(pEnt);
+		if ( pCrashTarget->IsDisabled() )
+			continue;
+
+		if (g_helicopter_crashpoint_nearest.GetBool())
+		{
+			float flDist = ( pEnt->WorldSpaceCenter() - WorldSpaceCenter() ).LengthSqr();
+			if( flDist < flNearest )
+			{
+				pNearest = pCrashTarget;
+				flNearest = flDist;
+			}
+		}
+		else
+		{
+			pNearest = pCrashTarget;
+			break;
+		}
+	}
+
+	if (pNearest)
+		pNearest->HelicopterAcquiredCrashTarget( this );
+
+	return pNearest;
+#else
+	return gEntList.FindEntityByClassname( NULL, "info_target_helicopter_crash" );
+#endif
+}
+
+//-----------------------------------------------------------------------------
 // Purpose: Start us crashing
 //-----------------------------------------------------------------------------
 void CNPC_AttackHelicopter::Event_Killed( const CTakeDamageInfo &info )
@@ -3718,8 +4058,11 @@ void CNPC_AttackHelicopter::Event_Killed( const CTakeDamageInfo &info )
 
 	m_lifeState			= LIFE_DYING;
 
-	CSoundEnvelopeController &controller = CSoundEnvelopeController::GetController();
-	controller.SoundChangeVolume( m_pGunFiringSound, 0.0, 0.1f );
+	if ( GetSleepState() != AISS_WAITING_FOR_INPUT )
+	{
+		CSoundEnvelopeController &controller = CSoundEnvelopeController::GetController();
+		controller.SoundChangeVolume( m_pGunFiringSound, 0.0, 0.1f );
+	}
 
 	if( GetCrashPoint() == NULL )
 	{
@@ -3744,6 +4087,12 @@ void CNPC_AttackHelicopter::Event_Killed( const CTakeDamageInfo &info )
 			return;
 		}
 	}
+#ifdef MAPBASE
+	else
+	{
+		assert_cast<CTargetHelicopterCrash*>( GetCrashPoint() )->HelicopterCrashedOnTarget( this );
+	}
+#endif
 
 	Chopper_BecomeChunks( this );
 	StopLoopingSounds();
@@ -3801,7 +4150,11 @@ void CNPC_AttackHelicopter::PrescheduleThink( void )
 				SetDesiredPosition( GetCrashPoint()->WorldSpaceCenter() );
 			}
 
+#ifdef MAPBASE
+			if ( !m_bDisableExplosions && random->RandomInt( 0, 4 ) == 0 )
+#else
 			if ( random->RandomInt( 0, 4 ) == 0 )
+#endif
 			{
 				Vector	explodePoint;		
 				CollisionProp()->RandomPointInBounds( Vector(0.25,0.25,0.25), Vector(0.75,0.75,0.75), &explodePoint );
@@ -4753,6 +5106,15 @@ void CNPC_AttackHelicopter::Hunt( void )
 	{
 		Flight();
 		UpdatePlayerDopplerShift( );
+
+#if defined(MAPBASE) && defined(HL2_EPISODIC)
+		if (g_helicopter_phys_follow_while_crashing.GetBool())
+		{
+			// Update our bone followers
+			m_BoneFollowerManager.UpdateBoneFollowers( this );
+		}
+#endif // HL2_EPISODIC
+
 		return;
 	}
 
@@ -4795,7 +5157,76 @@ void CNPC_AttackHelicopter::Hunt( void )
 		{
 			BullrushBombs();
 		}
+#ifdef MAPBASE
+		// Some may want the hunter-chopper to aim at different positions searching for its target
+		// without actually firing at anything. Gun aiming is only handled in FireGun(), which is
+		// disabled when the gun is disabled. point_posecontroller doesn't seem to work well for this either,
+		// so a new spawnflag is handled here to allow the chopper to aim at its enemy even when the gun is off.
+		else if ( HasSpawnFlags( SF_HELICOPTER_AIM_WITH_GUN_OFF ) && GetEnemy() )
+		{
+			// Get gun attachment points
+			Vector vBasePos;
+			GetAttachment( m_nGunBaseAttachment, vBasePos );
+
+			Vector vecFireAtPosition;
+			ComputeFireAtPosition( &vecFireAtPosition );
+	
+			Vector vTargetDir = vecFireAtPosition - vBasePos;
+			VectorNormalize( vTargetDir );
+
+			PoseGunTowardTargetDirection( vTargetDir );
+		}
+#endif
 	}
+
+#ifdef MAPBASE
+	if (m_bIdleAimAround)
+	{
+		if (!GetEnemy())
+		{
+			if (GetIdleAimTarget())
+			{
+				if (!ValidIdleAimTarget( GetIdleAimTarget() ))
+				{
+					SetIdleAimTarget( NULL );
+					m_flNextIdleAimTime = gpGlobals->curtime;
+				}
+			}
+
+			if (m_flNextIdleAimTime < gpGlobals->curtime)
+			{
+				if (!FindIdleAimTarget())
+				{
+					SetIdleAimTarget( NULL );
+
+					// Find a random direction in front of us instead
+					Vector vBasePos, vecForward, vecRight, vecUp;
+					GetAttachment( m_nGunBaseAttachment, vBasePos, &vecForward, &vecRight, &vecUp );
+
+					m_vecIdleAimDir = vecForward + (vecRight * RandomFloat( -0.25f, 0.25f )) + (vecUp * RandomFloat( -0.8f, -0.25f ));
+				}
+
+				m_flNextIdleAimTime = gpGlobals->curtime + RandomFloat( 4.0f, 6.0f );
+			}
+
+			if (GetIdleAimTarget())
+			{
+				// Get gun attachment points
+				Vector vBasePos;
+				GetAttachment( m_nGunBaseAttachment, vBasePos );
+
+				m_vecIdleAimDir = GetIdleAimTarget()->GetAbsOrigin() - vBasePos;
+				VectorNormalize( m_vecIdleAimDir );
+			}
+
+			PoseGunTowardTargetDirection( m_vecIdleAimDir );
+		}
+		else if (GetIdleAimTarget())
+		{
+			SetIdleAimTarget( NULL );
+		}
+	}
+#endif
 
 #ifdef HL2_EPISODIC
 	// Update our bone followers
@@ -5596,6 +6027,9 @@ LINK_ENTITY_TO_CLASS( npc_heli_avoidsphere, CAvoidSphere );
 BEGIN_DATADESC( CAvoidSphere )
 
 	DEFINE_KEYFIELD( m_flRadius, FIELD_FLOAT, "radius" ),
+#ifdef MAPBASE
+	DEFINE_KEYFIELD( m_iszAvoidFilter, FIELD_STRING, "AvoidFilter" ),
+#endif
 
 END_DATADESC()
 
@@ -5636,6 +6070,18 @@ void CAvoidSphere::Activate( )
 {
 	BaseClass::Activate();
 	s_AvoidSpheres.AddToTail( this );
+
+#ifdef MAPBASE
+	m_hAvoidFilter = gEntList.FindEntityByName( NULL, m_iszAvoidFilter, this );
+	if (m_hAvoidFilter)
+	{
+		if (dynamic_cast<CBaseFilter*>(m_hAvoidFilter.Get()) == NULL)
+		{
+			Warning( "%s: \"%s\" is not a valid filter", GetDebugName(), m_hAvoidFilter->GetDebugName() );
+			m_hAvoidFilter = NULL;
+		}
+	}
+#endif
 }
 
 void CAvoidSphere::UpdateOnRemove( )
@@ -5661,6 +6107,12 @@ void CAvoidSphere::ComputeAvoidanceForces( CBaseEntity *pEntity, float flEntityR
 	{
 		CAvoidSphere *pSphere = s_AvoidSpheres[i].Get();
 		const Vector &vecAvoidCenter = pSphere->WorldSpaceCenter();
+
+#ifdef MAPBASE
+		// Continue if not passing the avoid sphere filter
+		if ( pSphere->m_hAvoidFilter && !(static_cast<CBaseFilter*>( pSphere->m_hAvoidFilter.Get())->PassesFilter(pSphere, pEntity )) )
+			continue;
+#endif
 
 		// NOTE: This test can be thought of sweeping a sphere through space
 		// and seeing if it intersects the avoidance sphere
@@ -5939,6 +6391,10 @@ BEGIN_DATADESC( CHelicopterChunk )
 	DEFINE_PHYSPTR( m_pTailConstraint ),
 	DEFINE_PHYSPTR( m_pCockpitConstraint ),
 
+#ifdef MAPBASE
+	DEFINE_INPUTFUNC( FIELD_VOID, "FallApart", InputFallApart ),
+#endif
+
 END_DATADESC()
 
 //-----------------------------------------------------------------------------
@@ -6039,6 +6495,17 @@ void CHelicopterChunk::CollisionCallback( CHelicopterChunk *pCaller )
 		m_bLanded = true;
 	}
 }
+
+#ifdef MAPBASE
+//-----------------------------------------------------------------------------
+// Purpose: 
+// Input  : *pCaller - 
+//-----------------------------------------------------------------------------
+void CHelicopterChunk::InputFallApart( inputdata_t &inputdata )
+{
+	CollisionCallback(this);
+}
+#endif
 
 //-----------------------------------------------------------------------------
 // Purpose: 

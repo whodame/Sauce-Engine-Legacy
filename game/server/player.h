@@ -78,6 +78,8 @@ public:
 // Forward declarations: 
 //-----------------------------------------------------------------------------
 class CBaseCombatWeapon;
+class CPostProcessController;
+class CColorCorrection;
 class CBaseViewModel;
 class CTeam;
 class IPhysicsPlayerController;
@@ -87,6 +89,10 @@ class CFuncLadder;
 class CNavArea;
 class CHintSystem;
 class CAI_Expresser;
+
+#ifdef MAPBASE // From Alien Swarm SDK
+class CTonemapTrigger;
+#endif
 
 #if defined USES_ECON_ITEMS
 class CEconWearable;
@@ -265,6 +271,10 @@ public:
 	void					HideViewModels( void );
 	void					DestroyViewModels( void );
 
+#ifdef MAPBASE
+	virtual void			CreateHandModel( int viewmodelindex = 1, int iOtherVm = 0 );
+#endif
+
 	CPlayerState			*PlayerData( void ) { return &pl; }
 	
 	int						RequiredEdictIndex( void ) { return ENTINDEX(edict()); } 
@@ -288,6 +298,11 @@ public:
 	virtual void			Activate( void );
 	virtual void			SharedSpawn(); // Shared between client and server.
 	virtual void			ForceRespawn( void );
+
+#ifdef MAPBASE
+	// For the logic_playerproxy output
+	virtual void			SpawnedAtPoint( CBaseEntity *pSpawnPoint ) {}
+#endif
 
 	virtual void			InitialSpawn( void );
 	virtual void			InitHUD( void ) {}
@@ -416,6 +431,9 @@ public:
 	virtual bool			Weapon_ShouldSelectItem( CBaseCombatWeapon *pWeapon );
 	void					Weapon_DropSlot( int weaponSlot );
 	CBaseCombatWeapon		*Weapon_GetLast( void ) { return m_hLastWeapon.Get(); }
+#ifdef MAPBASE
+	virtual Activity		Weapon_TranslateActivity( Activity baseAct, bool *pRequired = NULL );
+#endif
 
 	virtual void			OnMyWeaponFired( CBaseCombatWeapon *weapon );	// call this when this player fires a weapon to allow other systems to react
 	virtual float			GetTimeSinceWeaponFired( void ) const;			// returns the time, in seconds, since this player fired a weapon
@@ -567,6 +585,11 @@ public:
 	virtual bool			ShouldAutoaim( void );
 	void					SetTargetInfo( Vector &vecSrc, float flDist );
 
+#ifdef MAPBASE
+	// Tries to figure out what the player is trying to aim at
+	CBaseEntity				*GetProbableAimTarget( const Vector &vecSrc, const Vector &vecDir );
+#endif
+
 	void					SetViewEntity( CBaseEntity *pEntity );
 	CBaseEntity				*GetViewEntity( void ) { return m_hViewEntity; }
 
@@ -619,6 +642,12 @@ public:
 	virtual void			EquipWearable( CEconWearable *pItem );
 	virtual void			RemoveWearable( CEconWearable *pItem );
 	void					PlayWearableAnimsForPlaybackEvent( wearableanimplayback_t iPlayback );
+#endif
+
+#ifdef MAPBASE
+	bool					ShouldUseVisibilityCache( CBaseEntity *pEntity );
+
+	void					UpdateFXVolume( void );		// From Alien Swarm SDK
 #endif
 
 public:
@@ -766,6 +795,9 @@ public:
 	void	InputSetHealth( inputdata_t &inputdata );
 	void	InputSetHUDVisibility( inputdata_t &inputdata );
 	void	InputHandleMapEvent( inputdata_t &inputdata );
+#ifdef MAPBASE
+	void	InputSetSuppressAttacks( inputdata_t &inputdata );
+#endif
 
 	surfacedata_t *GetSurfaceData( void ) { return m_pSurfaceData; }
 	void SetLadderNormal( Vector vecLadderNormal ) { m_vecLadderNormal = vecLadderNormal; }
@@ -838,6 +870,18 @@ public:
 	void InitFogController( void );
 	void InputSetFogController( inputdata_t &inputdata );
 
+	CNetworkHandle( CPostProcessController, m_hPostProcessCtrl );
+	CNetworkHandle( CColorCorrection, m_hColorCorrectionCtrl );
+	void InitPostProcessController( void );
+	void InputSetPostProcessController( inputdata_t &inputdata );
+	void InitColorCorrectionController( void );
+	void InputSetColorCorrectionController( inputdata_t &inputdata );
+
+#ifdef MAPBASE
+	void OnTonemapTriggerStartTouch( CTonemapTrigger *pTonemapTrigger );
+	void OnTonemapTriggerEndTouch( CTonemapTrigger *pTonemapTrigger );
+	CUtlVector< CHandle< CTonemapTrigger > > m_hTriggerTonemapList;
+#endif
 	// Used by env_soundscape_triggerable to manage when the player is touching multiple
 	// soundscape triggers simultaneously.
 	// The one at the HEAD of the list is always the current soundscape for the player.
@@ -890,6 +934,10 @@ public:
 #if defined USES_ECON_ITEMS
 	CEconWearable			*GetWearable( int i ) { return m_hMyWearables[i]; }
 	int						GetNumWearables( void ) { return m_hMyWearables.Count(); }
+#endif
+
+#ifdef MAPBASE
+	CNetworkVar( bool, m_bInTriggerFall );
 #endif
 
 private:
@@ -976,6 +1024,13 @@ protected:
 	float					m_fDelay;			// replay delay in seconds
 	float					m_fReplayEnd;		// time to stop replay mode
 	int						m_iReplayEntity;	// follow this entity in replay
+
+#ifdef MAPBASE // From Alien Swarm SDK
+	// For now, Mapbase uses Tony Sergi's Source 2007 tonemap fixes.
+	// Alien Swarm SDK tonemap controller code copies the parameters instead.
+	virtual void UpdateTonemapController( void );
+	//CNetworkHandle( CBaseEntity, m_hTonemapController );
+#endif
 
 private:
 	void HandleFuncTrain();
@@ -1092,6 +1147,14 @@ public:
 	float					m_flSideMove;
 	int						m_nNumCrateHudHints;
 
+#ifdef MAPBASE
+	bool					GetDrawPlayerLegs( void ) { return m_bDrawPlayerLegs; }
+	void					SetDrawPlayerLegs( bool bToggle ) { m_bDrawPlayerLegs.Set( bToggle ); }
+
+	bool					GetDrawPlayerModelExternally( void ) { return m_bDrawPlayerModelExternally; }
+	void					SetDrawPlayerModelExternally( bool bToggle ) { m_bDrawPlayerModelExternally.Set( bToggle ); }
+#endif
+
 private:
 
 	// Used in test code to teleport the player to random locations in the map.
@@ -1129,6 +1192,11 @@ private:
 
 	// Player name
 	char					m_szNetname[MAX_PLAYER_NAME_LENGTH];
+
+#ifdef MAPBASE
+	CNetworkVar( bool, m_bDrawPlayerLegs );
+	CNetworkVar( bool, m_bDrawPlayerModelExternally );
+#endif
 
 protected:
 	// HACK FOR TF2 Prediction

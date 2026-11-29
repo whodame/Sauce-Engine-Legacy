@@ -237,7 +237,7 @@ void PrintVertexDeclaration( const D3DVERTEXELEMENT9 *pDecl )
 //-----------------------------------------------------------------------------
 // Converts format to a vertex decl
 //-----------------------------------------------------------------------------
-void ComputeVertexSpec( VertexFormat_t fmt, D3DVERTEXELEMENT9 *pDecl, bool bStaticLit, bool bUsingFlex, bool bUsingMorph )
+void ComputeVertexSpec( VertexFormat_t fmt, D3DVERTEXELEMENT9 *pDecl, bool bStaticLit, bool bUsingFlex, bool bUsingMorph, bool bStaticLit3Basis )
 {
 	int i = 0;
 	int offset = 0;
@@ -413,9 +413,29 @@ void ComputeVertexSpec( VertexFormat_t fmt, D3DVERTEXELEMENT9 *pDecl, bool bStat
 		pDecl[i].Offset = 0;
 		pDecl[i].Method = D3DDECLMETHOD_DEFAULT;
 		pDecl[i].Usage = D3DDECLUSAGE_COLOR;
-		pDecl[i].UsageIndex = 1; // SPECULAR goes into the second COLOR slot
+		pDecl[i].UsageIndex = 1; // SPECULAR / basis 0 goes into COLOR1
 		pDecl[i].Type = VertexElementToDeclType( VERTEX_ELEMENT_SPECULAR, compressionType );
 		++i;
+
+		if ( bStaticLit3Basis )
+		{
+			// CS:GO 3-basis directional static prop vertex lighting (3x D3DCOLOR at offsets 0, 4, 8)
+			pDecl[i].Stream = 1;
+			pDecl[i].Offset = 4;
+			pDecl[i].Method = D3DDECLMETHOD_DEFAULT;
+			pDecl[i].Usage = D3DDECLUSAGE_COLOR;
+			pDecl[i].UsageIndex = 2; // basis 1 goes into COLOR2
+			pDecl[i].Type = VertexElementToDeclType( VERTEX_ELEMENT_SPECULAR, compressionType );
+			++i;
+
+			pDecl[i].Stream = 1;
+			pDecl[i].Offset = 8;
+			pDecl[i].Method = D3DDECLMETHOD_DEFAULT;
+			pDecl[i].Usage = D3DDECLUSAGE_COLOR;
+			pDecl[i].UsageIndex = 3; // basis 2 goes into COLOR3
+			pDecl[i].Type = VertexElementToDeclType( VERTEX_ELEMENT_SPECULAR, compressionType );
+			++i;
+		}
 	}
 
 	if ( HardwareConfig()->SupportsVertexAndPixelShaders() )
@@ -479,6 +499,7 @@ struct VertexDeclLookup_t
 		STATIC_LIT = 0x1,
 		USING_MORPH = 0x2,
 		USING_FLEX = 0x4,
+		STATIC_LIT_3BASIS = 0x8,
 	};
 
 	VertexFormat_t				m_VertexFormat;
@@ -510,7 +531,7 @@ static CUtlRBTree<VertexDeclLookup_t, int> s_VertexDeclDict( 0, 256, VertexDeclL
 //-----------------------------------------------------------------------------
 // Gets the declspec associated with a vertex format
 //-----------------------------------------------------------------------------
-IDirect3DVertexDeclaration9 *FindOrCreateVertexDecl( VertexFormat_t fmt, bool bStaticLit, bool bUsingFlex, bool bUsingMorph )
+IDirect3DVertexDeclaration9 *FindOrCreateVertexDecl( VertexFormat_t fmt, bool bStaticLit, bool bUsingFlex, bool bUsingMorph, bool bStaticLit3Basis )
 {
 	MEM_ALLOC_D3D_CREDIT();
 
@@ -520,6 +541,10 @@ IDirect3DVertexDeclaration9 *FindOrCreateVertexDecl( VertexFormat_t fmt, bool bS
 	if ( bStaticLit )
 	{
 		lookup.m_nFlags |= VertexDeclLookup_t::STATIC_LIT;
+		if ( bStaticLit3Basis )
+		{
+			lookup.m_nFlags |= VertexDeclLookup_t::STATIC_LIT_3BASIS;
+		}
 	}
 	if ( bUsingMorph )
 	{
@@ -538,7 +563,7 @@ IDirect3DVertexDeclaration9 *FindOrCreateVertexDecl( VertexFormat_t fmt, bool bS
 	}
 
 	D3DVERTEXELEMENT9 decl[32];
-	ComputeVertexSpec( fmt, decl, bStaticLit, bUsingFlex, bUsingMorph );
+	ComputeVertexSpec( fmt, decl, bStaticLit, bUsingFlex, bUsingMorph, bStaticLit3Basis );
 
 	HRESULT hr = 
 		Dx9Device()->CreateVertexDeclaration( decl, &lookup.m_pDecl );

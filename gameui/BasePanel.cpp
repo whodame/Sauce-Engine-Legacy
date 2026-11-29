@@ -1627,7 +1627,8 @@ void CBasePanel::UpdateGameMenus()
 	bool isInGame = GameUI().IsInLevel();
 	bool isMulti = isInGame && (engine->GetMaxClients() > 1);
 	bool isInReplay = GameUI().IsInReplay();
-	bool isVREnabled = materials->GetCurrentConfigForVideoCard().m_nVRModeAdapter == materials->GetCurrentAdapter();
+	bool isVREnabled = ( g_pSourceVR && g_pSourceVR->IsHmdConnected() ) ||
+		( materials->GetCurrentConfigForVideoCard().m_nVRModeAdapter == materials->GetCurrentAdapter() );
 	bool isVRActive = UseVR();
 
 	// iterate all the menu items

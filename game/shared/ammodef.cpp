@@ -24,6 +24,21 @@ Ammo_t *CAmmoDef::GetAmmoOfIndex(int nAmmoIndex)
 	return &m_AmmoType[ nAmmoIndex ];
 }
 
+#ifdef MAPBASE
+//-----------------------------------------------------------------------------
+// Purpose:
+// Input  :
+// Output :
+//-----------------------------------------------------------------------------
+const char* CAmmoDef::Name(int nAmmoIndex)
+{
+	if ( nAmmoIndex < 1 || nAmmoIndex >= m_nAmmoIndex )
+		return NULL;
+
+	return m_AmmoType[nAmmoIndex].pName;
+}
+#endif
+
 //-----------------------------------------------------------------------------
 // Purpose:
 // Input  :

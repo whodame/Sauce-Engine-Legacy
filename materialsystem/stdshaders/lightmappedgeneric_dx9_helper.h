@@ -87,6 +87,17 @@ struct LightmappedGeneric_DX9_Vars_t
 	int m_nOutlineEnd0;
 	int m_nOutlineEnd1;
 
+	// CS:GO WorldVertexTransition $NEWLAYERBLENDING & envmap parameters
+	int m_nNewLayerBlending;
+	int m_nBlendSoftness;
+	int m_nLayerBorderStrength;
+	int m_nLayerBorderOffset;
+	int m_nLayerBorderSoftness;
+	int m_nLayerBorderTint;
+	int m_nDropShadowOpacity;
+	int m_nEnvmapLightScale;
+	int m_nEnvmapLightScaleMinMax;
+
 };
 
 void InitParamsLightmappedGeneric_DX9( CBaseVSShader *pShader, IMaterialVar** params, const char *pMaterialName, LightmappedGeneric_DX9_Vars_t &info );

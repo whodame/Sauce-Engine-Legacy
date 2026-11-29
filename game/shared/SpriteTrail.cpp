@@ -435,10 +435,14 @@ int CSpriteTrail::DrawModel( int flags )
 	if ( pSprite == NULL )
 		return 0;
 
+	IMaterial *pMaterial = pSprite->GetMaterial( GetRenderMode() );
+	if ( pMaterial == NULL )
+		return 0;
+
 	// Specify all the segments.
 	CMatRenderContextPtr pRenderContext( g_pMaterialSystem );
 	CBeamSegDraw segDraw;
-	segDraw.Start( pRenderContext, m_nStepCount + 1, pSprite->GetMaterial( GetRenderMode() ) );
+	segDraw.Start( pRenderContext, m_nStepCount + 1, pMaterial );
 	
 	// Setup the first point, always emanating from the attachment point
 	TrailPoint_t *pLast = GetTrailPoint( m_nStepCount-1 );

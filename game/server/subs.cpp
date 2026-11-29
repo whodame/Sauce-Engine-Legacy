@@ -22,10 +22,10 @@ void CPointEntity::Spawn( void )
 }
 
 
-class CNullEntity : public CBaseEntity
+class CNullEntity : public CServerOnlyEntity
 {
 public:
-	DECLARE_CLASS( CNullEntity, CBaseEntity );
+	DECLARE_CLASS( CNullEntity, CServerOnlyEntity );
 
 	void Spawn( void );
 };
@@ -37,6 +37,11 @@ void CNullEntity::Spawn( void )
 	UTIL_Remove( this );
 }
 LINK_ENTITY_TO_CLASS(info_null,CNullEntity);
+
+#ifdef MAPBASE
+// Eh, good enough.
+LINK_ENTITY_TO_CLASS(func_null,CNullEntity);
+#endif
 
 class CBaseDMStart : public CPointEntity
 {
@@ -62,6 +67,20 @@ END_DATADESC()
 // These are the new entry points to entities. 
 LINK_ENTITY_TO_CLASS(info_player_deathmatch,CBaseDMStart);
 LINK_ENTITY_TO_CLASS(info_player_start,CPointEntity);
+LINK_ENTITY_TO_CLASS(info_player_terrorist,CPointEntity);
+LINK_ENTITY_TO_CLASS(info_player_counterterrorist,CPointEntity);
+LINK_ENTITY_TO_CLASS(info_player_allies,CPointEntity);
+LINK_ENTITY_TO_CLASS(info_player_axis,CPointEntity);
+LINK_ENTITY_TO_CLASS(info_player_combine,CPointEntity);
+LINK_ENTITY_TO_CLASS(info_player_rebel,CPointEntity);
+LINK_ENTITY_TO_CLASS(info_player_coop,CPointEntity);
+LINK_ENTITY_TO_CLASS(info_player_blue,CPointEntity);
+LINK_ENTITY_TO_CLASS(info_player_red,CPointEntity);
+LINK_ENTITY_TO_CLASS(info_player_observer,CPointEntity);
+LINK_ENTITY_TO_CLASS(info_player_spawn,CPointEntity);
+LINK_ENTITY_TO_CLASS(info_player_logo,CPointEntity);
+LINK_ENTITY_TO_CLASS(info_survivor_position,CPointEntity);
+LINK_ENTITY_TO_CLASS(info_coop_spawn,CPointEntity);
 LINK_ENTITY_TO_CLASS(info_landmark,CPointEntity);
 
 bool CBaseDMStart::IsTriggered( CBaseEntity *pEntity )

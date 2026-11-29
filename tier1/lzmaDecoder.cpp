@@ -134,25 +134,13 @@ unsigned int CLZMA::Uncompress( unsigned char *pInput, unsigned char *pOutput )
 		return false;
 	}
 
-	CLzmaDec state;
-
-	LzmaDec_Construct(&state);
-
-	if ( LzmaDec_Allocate(&state, pHeader->properties, LZMA_PROPS_SIZE, &g_Alloc) != SZ_OK )
-	{
-		Assert( false );
-		return 0;
-	}
-
-	// These are in/out variables
+	// LzmaDecode decodes directly into pOutput (p.dic = dest) and only allocates probability tables,
+	// so do not call LzmaDec_Allocate here (which previously allocated a redundant, unchecked dictionary buffer).
 	SizeT outProcessed = LittleLong(pHeader->actualSize);
 	SizeT inProcessed = LittleLong(pHeader->lzmaSize);
 	ELzmaStatus status;
 	SRes result = LzmaDecode( (Byte *)pOutput, &outProcessed, (Byte *)(pInput + sizeof( lzma_header_t ) ),
 	                          &inProcessed, (Byte *)pHeader->properties, LZMA_PROPS_SIZE, LZMA_FINISH_END, &status, &g_Alloc );
-
-
-	LzmaDec_Free(&state, &g_Alloc);
 
 	if ( result != SZ_OK || LittleLong(pHeader->actualSize) != outProcessed )
 	{
@@ -190,6 +178,17 @@ void CLZMAStream::FreeDecoderState()
 
 bool CLZMAStream::CreateDecoderState( const unsigned char *pProperties )
 {
+	if ( !pProperties )
+		return false;
+
+	// Cap dictionary size at 256 MB to prevent malicious headers from triggering multi-GB allocations.
+	uint32 unDicSize = pProperties[1] | ( (uint32)pProperties[2] << 8 ) | ( (uint32)pProperties[3] << 16 ) | ( (uint32)pProperties[4] << 24 );
+	if ( unDicSize > 256U * 1024U * 1024U )
+	{
+		Warning( "LZMA stream: Dictionary size %u exceeds maximum allowed (256 MB)\n", unDicSize );
+		return false;
+	}
+
 	CLzmaDec *pDecoderState = new CLzmaDec();
 
 	LzmaDec_Construct( pDecoderState );

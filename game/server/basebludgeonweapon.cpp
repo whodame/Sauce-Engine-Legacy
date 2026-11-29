@@ -28,10 +28,34 @@
 IMPLEMENT_SERVERCLASS_ST( CBaseHLBludgeonWeapon, DT_BaseHLBludgeonWeapon )
 END_SEND_TABLE()
 
+#ifdef MAPBASE
+BEGIN_DATADESC(CBaseHLBludgeonWeapon)
+
+DEFINE_FIELD(m_flDelayedFire, FIELD_TIME),
+DEFINE_FIELD(m_bShotDelayed, FIELD_BOOLEAN),
+
+END_DATADESC()
+#endif // MAPBASE
+
 #define BLUDGEON_HULL_DIM		16
 
 static const Vector g_bludgeonMins(-BLUDGEON_HULL_DIM,-BLUDGEON_HULL_DIM,-BLUDGEON_HULL_DIM);
 static const Vector g_bludgeonMaxs(BLUDGEON_HULL_DIM,BLUDGEON_HULL_DIM,BLUDGEON_HULL_DIM);
+
+static void PlayBludgeonHitSound( CBaseHLBludgeonWeapon *pWeapon, trace_t &traceHit, const CTakeDamageInfo &triggerInfo )
+{
+	WeaponSound_t soundType = MELEE_HIT;
+	if ( traceHit.m_pEnt && traceHit.m_pEnt->IsWorld() )
+		soundType = MELEE_HIT_WORLD;
+	else if ( traceHit.m_pEnt && !traceHit.m_pEnt->PassesDamageFilter( triggerInfo ) )
+		soundType = MELEE_MISS;
+
+	const char *pszSound = pWeapon->GetShootSound( soundType );
+	if ( pszSound && pszSound[0] )
+		pWeapon->WeaponSound( soundType );
+	else
+		pWeapon->WeaponSound( SINGLE );
+}
 
 //-----------------------------------------------------------------------------
 // Constructor
@@ -39,6 +63,8 @@ static const Vector g_bludgeonMaxs(BLUDGEON_HULL_DIM,BLUDGEON_HULL_DIM,BLUDGEON_
 CBaseHLBludgeonWeapon::CBaseHLBludgeonWeapon()
 {
 	m_bFiresUnderwater = true;
+	m_flDelayedFire = 0.0f;
+	m_bShotDelayed = false;
 }
 
 //-----------------------------------------------------------------------------
@@ -93,7 +119,28 @@ void CBaseHLBludgeonWeapon::ItemPostFrame( void )
 	if ( pOwner == NULL )
 		return;
 
-	if ( (pOwner->m_nButtons & IN_ATTACK) && (m_flNextPrimaryAttack <= gpGlobals->curtime) )
+#ifdef MAPBASE
+	if (pOwner->HasSpawnFlags( SF_PLAYER_SUPPRESS_FIRING ))
+	{
+		m_bShotDelayed = false;
+		WeaponIdle();
+		return;
+	}
+
+	// See if we need to fire off our secondary round
+	if (m_bShotDelayed)
+	{
+		if (gpGlobals->curtime > m_flDelayedFire)
+			DelayedAttack();
+	}
+	else
+#endif
+	if ( m_bShotDelayed )
+	{
+		if ( gpGlobals->curtime > m_flDelayedFire )
+			DelayedAttack();
+	}
+	else if ( (pOwner->m_nButtons & IN_ATTACK) && (m_flNextPrimaryAttack <= gpGlobals->curtime) )
 	{
 		PrimaryAttack();
 	} 
@@ -154,7 +201,7 @@ void CBaseHLBludgeonWeapon::Hit( trace_t &traceHit, Activity nHitActivity, bool 
 		pPlayer->EyeVectors( &hitDirection, NULL, NULL );
 		VectorNormalize( hitDirection );
 
-		CTakeDamageInfo info( GetOwner(), GetOwner(), GetDamageForActivity( nHitActivity ), DMG_CLUB );
+		CTakeDamageInfo info( GetOwner(), GetOwner(), GetDamageForActivity( nHitActivity ), GetDamageType() );
 
 		if( pPlayer && pHitEntity->IsNPC() )
 		{
@@ -226,7 +273,7 @@ Activity CBaseHLBludgeonWeapon::ChooseIntersectionPointAndActivity( trace_t &hit
 	}
 
 
-	return ACT_VM_HITCENTER;
+	return GetPrimaryAttackActivity();
 }
 
 //-----------------------------------------------------------------------------
@@ -281,7 +328,7 @@ void CBaseHLBludgeonWeapon::ImpactEffect( trace_t &traceHit )
 		return;
 
 	//FIXME: need new decals
-	UTIL_ImpactTrace( &traceHit, DMG_CLUB );
+	UTIL_ImpactTrace( &traceHit, GetDamageType() );
 }
 
 
@@ -307,10 +354,10 @@ void CBaseHLBludgeonWeapon::Swing( int bIsSecondary )
 
 	Vector swingEnd = swingStart + forward * GetRange();
 	UTIL_TraceLine( swingStart, swingEnd, MASK_SHOT_HULL, pOwner, COLLISION_GROUP_NONE, &traceHit );
-	Activity nHitActivity = ACT_VM_HITCENTER;
+	Activity nHitActivity = GetPrimaryAttackActivity();
 
 	// Like bullets, bludgeon traces have to trace against triggers.
-	CTakeDamageInfo triggerInfo( GetOwner(), GetOwner(), GetDamageForActivity( nHitActivity ), DMG_CLUB );
+	CTakeDamageInfo triggerInfo( GetOwner(), GetOwner(), GetDamageForActivity( nHitActivity ), GetDamageType() );
 	triggerInfo.SetDamagePosition( traceHit.startpos );
 	triggerInfo.SetDamageForce( forward );
 	TraceAttackToTriggers( triggerInfo, traceHit.startpos, traceHit.endpos, forward );
@@ -360,16 +407,6 @@ void CBaseHLBludgeonWeapon::Swing( int bIsSecondary )
 	if ( traceHit.fraction == 1.0f )
 	{
 		nHitActivity = bIsSecondary ? ACT_VM_MISSCENTER2 : ACT_VM_MISSCENTER;
-
-		// We want to test the first swing again
-		Vector testEnd = swingStart + forward * GetRange();
-		
-		// See if we happened to hit water
-		ImpactWater( swingStart, testEnd );
-	}
-	else
-	{
-		Hit( traceHit, nHitActivity, bIsSecondary ? true : false );
 	}
 
 	// Send the anim
@@ -379,6 +416,93 @@ void CBaseHLBludgeonWeapon::Swing( int bIsSecondary )
 	m_flNextPrimaryAttack = gpGlobals->curtime + GetFireRate();
 	m_flNextSecondaryAttack = gpGlobals->curtime + SequenceDuration();
 
-	//Play swing sound
-	WeaponSound( SINGLE );
+	pOwner->SetAnimation( PLAYER_ATTACK1 );
+
+	if ( GetHitDelay() > 0.f )
+	{
+		WeaponSound( SINGLE );
+		m_flDelayedFire = gpGlobals->curtime + GetHitDelay();
+		m_bShotDelayed = true;
+	}
+	else if ( traceHit.fraction == 1.0f )
+	{
+		// We want to test the first swing again
+		Vector testEnd = swingStart + forward * GetRange();
+
+		// Play swing sound
+		WeaponSound( SINGLE );
+
+		// See if we happened to hit water
+		ImpactWater(swingStart, testEnd);
+	}
+	else
+	{
+		PlayBludgeonHitSound( this, traceHit, triggerInfo );
+		Hit( traceHit, nHitActivity, bIsSecondary ? true : false );
+	}
+}
+
+void CBaseHLBludgeonWeapon::DelayedAttack( void )
+{
+	m_bShotDelayed = false;
+
+	trace_t traceHit;
+
+	CBasePlayer *pOwner = ToBasePlayer( GetOwner() );
+	if ( !pOwner )
+		return;
+
+	pOwner->RumbleEffect( RUMBLE_CROWBAR_SWING, 0, RUMBLE_FLAG_RESTART );
+
+	Vector swingStart = pOwner->Weapon_ShootPosition();
+	Vector forward = pOwner->GetAutoaimVector( AUTOAIM_SCALE_DEFAULT, GetRange() );
+
+	Vector swingEnd = swingStart + forward * GetRange();
+	UTIL_TraceLine( swingStart, swingEnd, MASK_SHOT_HULL, pOwner, COLLISION_GROUP_NONE, &traceHit );
+
+	if ( traceHit.fraction == 1.0 )
+	{
+		float bludgeonHullRadius = 1.732f * BLUDGEON_HULL_DIM;
+		swingEnd -= forward * bludgeonHullRadius;
+
+		UTIL_TraceHull( swingStart, swingEnd, g_bludgeonMins, g_bludgeonMaxs, MASK_SHOT_HULL, pOwner, COLLISION_GROUP_NONE, &traceHit );
+		if ( traceHit.fraction < 1.0 && traceHit.m_pEnt )
+		{
+			Vector vecToTarget = traceHit.m_pEnt->GetAbsOrigin() - swingStart;
+			VectorNormalize( vecToTarget );
+
+			float dot = vecToTarget.Dot( forward );
+			if ( dot < 0.70721f )
+			{
+				traceHit.fraction = 1.0f;
+			}
+			else
+			{
+				ChooseIntersectionPointAndActivity( traceHit, g_bludgeonMins, g_bludgeonMaxs, pOwner );
+			}
+		}
+	}
+
+	if ( traceHit.fraction == 1.0f )
+	{
+		Vector testEnd = swingStart + forward * GetRange();
+		ImpactWater( swingStart, testEnd );
+	}
+	else
+	{
+		CTakeDamageInfo triggerInfo( GetOwner(), GetOwner(), GetDamageForActivity( GetActivity() ), GetDamageType() );
+		triggerInfo.SetDamagePosition( traceHit.startpos );
+		triggerInfo.SetDamageForce( forward );
+
+		PlayBludgeonHitSound( this, traceHit, triggerInfo );
+		Hit( traceHit, GetActivity(), false );
+	}
+}
+
+bool CBaseHLBludgeonWeapon::CanHolster( void )
+{
+	if ( m_bShotDelayed )
+		return false;
+
+	return BaseClass::CanHolster();
 }

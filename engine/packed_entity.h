@@ -37,7 +37,7 @@ extern ConVar  sv_packettrace;
 
 enum
 {
-	ENTITY_SENTINEL = 9999	// larger number than any real entity number
+	ENTITY_SENTINEL = 32767	// larger number than any real entity number (fits in signed short)
 };
 
 #define	FLAG_IS_COMPRESSED	(1<<31)

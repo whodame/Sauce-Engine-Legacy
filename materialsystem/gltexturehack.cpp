@@ -61,3 +61,15 @@ uint32_t CMaterialSystem::GetShaderAPIGLTexture( ITexture *pTexture, int nFrame,
 	return 0;
 #endif
 }
+
+void *CMaterialSystem::GetShaderAPID3DTexture( ITexture *pTexture, int nFrame, int nTextureChannel )
+{
+#if !defined( DX_TO_GL_ABSTRACTION ) && defined( WIN32 )
+	if ( !pTexture )
+		return NULL;
+	ShaderAPITextureHandle_t handle = ShaderSystem()->GetShaderAPITextureBindHandle( pTexture, nFrame, nTextureChannel );
+	return (void *)((CShaderAPIBase*)g_pShaderAPI)->GetD3DTexture( handle );
+#else
+	return NULL;
+#endif
+}

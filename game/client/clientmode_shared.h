@@ -15,12 +15,15 @@
 #include "iclientmode.h"
 #include "GameEventListener.h"
 #include <baseviewport.h>
+#include "postprocess_shared.h"
 
 class CBaseHudChat;
 class CBaseHudWeaponSelection;
 class CViewSetup;
 class C_BaseEntity;
 class C_BasePlayer;
+class C_PostProcessController;
+class C_ColorCorrection;
 
 namespace vgui
 {
@@ -134,10 +137,14 @@ public:
 	virtual void	InfoPanelDisplayed() OVERRIDE { }
 	virtual bool	IsHTMLInfoPanelAllowed() OVERRIDE { return true; }
 
+	virtual void	OnColorCorrectionWeightsReset( void ) OVERRIDE;
+	virtual float	GetColorCorrectionScale( void ) const OVERRIDE;
+
 protected:
 	CBaseViewport			*m_pViewport;
 
 	void			DisplayReplayReminder();
+	void			UpdatePostProcessingEffects();
 
 private:
 	virtual void	UpdateReplayMessages();
@@ -156,6 +163,14 @@ private:
 	vgui::HCursor			m_CursorNone;
 	CBaseHudWeaponSelection *m_pWeaponSelection;
 	int						m_nRootSize[2];
+
+	// Post-processing & color correction state
+	C_PostProcessController	*m_pCurrentPostProcessController;
+	PostProcessParameters_t	m_CurrentPostProcessParameters;
+	PostProcessParameters_t	m_LerpStartPostProcessParameters;
+	PostProcessParameters_t	m_LerpEndPostProcessParameters;
+	CountdownTimer			m_PostProcessLerpTimer;
+	C_ColorCorrection		*m_pCurrentColorCorrection;
 };
 
 #endif // CLIENTMODE_NORMAL_H

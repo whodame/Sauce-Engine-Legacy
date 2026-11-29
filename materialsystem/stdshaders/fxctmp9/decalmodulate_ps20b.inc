@@ -38,7 +38,10 @@ public:
 		bool bAllStaticVarsDefined = m_bCONVERT_TO_SRGB;
 		Assert( bAllStaticVarsDefined );
 #endif // _DEBUG
-		return ( 2 * m_nCONVERT_TO_SRGB ) + 0;
+		static int s_nDyn = 0;
+		if ( !s_nDyn ) s_nDyn = ShaderLib_GetVCSDynamicCombos( "decalmodulate_ps20b", false, 3 );
+		int nDyn = s_nDyn ? s_nDyn : 3;
+		return nDyn * ( ( 1 * m_nCONVERT_TO_SRGB ) + 0 );
 	}
 };
 #define shaderStaticTest_decalmodulate_ps20b 0
@@ -52,7 +55,7 @@ private:
 public:
 	void SetPIXELFOGTYPE( int i )
 	{
-		Assert( i >= 0 && i <= 1 );
+		Assert( i >= 0 && i <= 2 );
 		m_nPIXELFOGTYPE = i;
 #ifdef _DEBUG
 		m_bPIXELFOGTYPE = true;
@@ -81,6 +84,14 @@ public:
 		bool bAllDynamicVarsDefined = m_bPIXELFOGTYPE;
 		Assert( bAllDynamicVarsDefined );
 #endif // _DEBUG
+		static int s_nDyn = 0;
+		if ( !s_nDyn ) s_nDyn = ShaderLib_GetVCSDynamicCombos( "decalmodulate_ps20b", false, 3 );
+		int nDyn = s_nDyn ? s_nDyn : 3;
+		if ( nDyn <= 2 )
+		{
+			int nFog = ( m_nPIXELFOGTYPE == 2 ) ? 0 : m_nPIXELFOGTYPE;
+			return ( 1 * nFog ) + 0;
+		}
 		return ( 1 * m_nPIXELFOGTYPE ) + 0;
 	}
 };

@@ -744,6 +744,7 @@ private:
 	CUtlVector< IClientParticleListener *> m_effectListeners;
 
 	IMaterialSystem					*m_pMaterialSystem;
+	IMaterial						*m_pParticleWireframeMaterial;
 
 	// Store the concatenated modelview matrix
 	VMatrix							m_mModelView;

@@ -777,7 +777,7 @@ public:
 	virtual int  GetCurrentDynamicVBSize( void );
 	virtual void DestroyVertexBuffers( bool bExitingLevel = false );
 
-	void SetVertexDecl( VertexFormat_t vertexFormat, bool bHasColorMesh, bool bUsingFlex, bool bUsingMorph );
+	void SetVertexDecl( VertexFormat_t vertexFormat, bool bHasColorMesh, bool bUsingFlex, bool bUsingMorph, bool bHasColorMesh3Basis = false );
 
 	// Sets the constant register for vertex and pixel shaders
 	FORCEINLINE void SetVertexShaderConstantInternal( int var, float const* pVec, int numVecs = 1, bool bForce = false );
@@ -960,6 +960,7 @@ public:
 	MaterialFogMode_t GetSceneFogMode( );
 	MaterialFogMode_t GetPixelFogMode( );
 	int GetPixelFogCombo( );//0 is either range fog, or no fog simulated with rigged range fog values. 1 is height fog
+	int GetPixelFogCombo1( bool bSupportsRadial );
 	bool ShouldUsePixelFogForMode( MaterialFogMode_t fogMode );
 	void SceneFogColor3ub( unsigned char r, unsigned char g, unsigned char b );
 	void GetSceneFogColor( unsigned char *rgb );
@@ -3824,10 +3825,10 @@ void CShaderAPIDx8::SetDefaultState()
 //-----------------------------------------------------------------------------
 // Sets the vertex
 //-----------------------------------------------------------------------------
-inline void CShaderAPIDx8::SetVertexDecl( VertexFormat_t vertexFormat, bool bHasColorMesh, bool bUsingFlex, bool bUsingMorph )
+inline void CShaderAPIDx8::SetVertexDecl( VertexFormat_t vertexFormat, bool bHasColorMesh, bool bUsingFlex, bool bUsingMorph, bool bHasColorMesh3Basis )
 {
 	VPROF("CShaderAPIDx8::SetVertexDecl");
-	IDirect3DVertexDeclaration9 *pDecl = FindOrCreateVertexDecl( vertexFormat, bHasColorMesh, bUsingFlex, bUsingMorph );
+	IDirect3DVertexDeclaration9 *pDecl = FindOrCreateVertexDecl( vertexFormat, bHasColorMesh, bUsingFlex, bUsingMorph, bHasColorMesh3Basis );
 	Assert( pDecl );
 
 	if ( ( pDecl != m_DynamicState.m_pVertexDecl ) && pDecl )
@@ -3917,7 +3918,7 @@ void CShaderAPIDx8::DrawMesh( CMeshBase *pMesh )
 
 	m_pRenderMesh = pMesh;
 	VertexFormat_t vertexFormat = m_pRenderMesh->GetVertexFormat();
-	SetVertexDecl( vertexFormat, m_pRenderMesh->HasColorMesh(), m_pRenderMesh->HasFlexMesh(), m_pMaterial->IsUsingVertexID() );
+	SetVertexDecl( vertexFormat, m_pRenderMesh->HasColorMesh(), m_pRenderMesh->HasFlexMesh(), m_pMaterial->IsUsingVertexID(), m_pRenderMesh->HasColorMesh3Basis() );
 	CommitStateChanges();
 	Assert( m_pRenderMesh && m_pMaterial );
 	m_pMaterial->DrawMesh( CompressionType( vertexFormat ) );
@@ -6032,6 +6033,20 @@ int CShaderAPIDx8::GetPixelFogCombo( void )
 		return MATERIAL_FOG_NONE;
 }
 
+static ConVar r_radialfog( "r_radialfog", "1" );
+
+int CShaderAPIDx8::GetPixelFogCombo1( bool bSupportsRadial )
+{
+	if( (m_SceneFogMode != MATERIAL_FOG_NONE) && ShouldUsePixelFogForMode( m_SceneFogMode ) )
+	{
+		if ( m_SceneFogMode == MATERIAL_FOG_LINEAR && bSupportsRadial && r_radialfog.GetBool() )
+			return 2;
+		return m_SceneFogMode - 1;
+	}
+	else	
+		return MATERIAL_FOG_NONE;
+}
+
 
 static ConVar r_pixelfog( "r_pixelfog", "1" );
 
@@ -6411,7 +6426,10 @@ void CShaderAPIDx8::SetIntegerVertexShaderConstant( int var, int const* pVec, in
 
 FORCEINLINE void CShaderAPIDx8::SetPixelShaderConstantInternal( int nStartConst, float const* pValues, int nNumConsts, bool bForce )
 {
-	Assert( nStartConst + nNumConsts <= g_pHardwareConfig->NumPixelShaderConstants() );
+	const int nMaxConsts = g_pHardwareConfig->NumPixelShaderConstants();
+	Assert( nStartConst >= 0 && nStartConst + nNumConsts <= nMaxConsts );
+	if ( nStartConst < 0 || nNumConsts <= 0 || nStartConst + nNumConsts > nMaxConsts )
+		return;
 
 	if ( IsPC() || IsPS3() )
 	{
@@ -12054,6 +12072,8 @@ IDirect3DSurface* CShaderAPIDx8::GetBackBufferImageHDR( Rect_t *pSrcRect, Rect_t
 				SMALL_BACK_BUFFER_SURFACE_WIDTH, SMALL_BACK_BUFFER_SURFACE_HEIGHT, 
 				desc.Format, D3DMULTISAMPLE_NONE, 0, TRUE, &m_pSmallBackBufferFP16TempSurface,
 				NULL );
+			if ( FAILED(hr) || !m_pSmallBackBufferFP16TempSurface )
+				goto CleanUp;
 		}
 		pTmpSurface = m_pSmallBackBufferFP16TempSurface;
 #if defined( DX_TO_GL_ABSTRACTION ) // dxabstract only (not DXVK)
@@ -12129,7 +12149,7 @@ CleanUp:
 IDirect3DSurface* CShaderAPIDx8::GetBackBufferImage( Rect_t *pSrcRect, Rect_t *pDstRect, ImageFormat& format )
 {
 #if !defined( _X360 )
-	if ( !m_pBackBufferSurface || ( m_hFullScreenTexture == INVALID_SHADERAPI_TEXTURE_HANDLE ) )
+	if ( !m_pBackBufferSurface )
 		return NULL;
 
 	HRESULT hr;
@@ -12138,16 +12158,24 @@ IDirect3DSurface* CShaderAPIDx8::GetBackBufferImage( Rect_t *pSrcRect, Rect_t *p
 	FlushBufferedPrimitives();
 
 	// Get the current render target
-	IDirect3DSurface* pRenderTarget;
+	IDirect3DSurface* pRenderTarget = NULL;
 	hr = Dx9Device()->GetRenderTarget( 0, &pRenderTarget );
-	if (FAILED(hr))
+	if (FAILED(hr) || !pRenderTarget)
 		return 0;
 
 	// Find about its size and format
 	hr = pRenderTarget->GetDesc( &desc );
+	if (FAILED(hr))
+	{
+		pRenderTarget->Release();
+		return 0;
+	}
 
 	if ( desc.Format == D3DFMT_A16B16G16R16F || desc.Format == D3DFMT_A32B32G32R32F )
+	{
+		pRenderTarget->Release();
 		return GetBackBufferImageHDR( pSrcRect, pDstRect, format );
+	}
 
 	IDirect3DSurface *pSurfaceBits = NULL;
 	IDirect3DSurface *pTmpSurface = NULL;
@@ -12168,13 +12196,28 @@ IDirect3DSurface* CShaderAPIDx8::GetBackBufferImage( Rect_t *pSrcRect, Rect_t *p
 	}
 	else
 	{
-		Texture_t *pTex = &GetTexture( m_hFullScreenTexture );
-		IDirect3DTexture* pFullScreenTexture = (IDirect3DTexture*)pTex->GetTexture();
+		IDirect3DTexture* pFullScreenTexture = NULL;
+		if ( m_hFullScreenTexture != INVALID_SHADERAPI_TEXTURE_HANDLE )
+		{
+			Texture_t *pTex = &GetTexture( m_hFullScreenTexture );
+			if ( pTex )
+			{
+				pFullScreenTexture = (IDirect3DTexture*)pTex->GetTexture();
+			}
+		}
 
 		D3DTEXTUREFILTERTYPE filter = ((pDstRect->width != pSrcRect->width) || (pDstRect->height != pSrcRect->height)) ? D3DTEXF_LINEAR : D3DTEXF_NONE;
 
-		hr = pFullScreenTexture->GetSurfaceLevel( 0, &pTmpSurface ); 
-		if ( FAILED(hr) )
+		if ( pFullScreenTexture )
+		{
+			hr = pFullScreenTexture->GetSurfaceLevel( 0, &pTmpSurface );
+		}
+		else
+		{
+			hr = Dx9Device()->CreateRenderTarget( desc.Width, desc.Height, desc.Format,
+				D3DMULTISAMPLE_NONE, 0, TRUE, &pTmpSurface, NULL );
+		}
+		if ( FAILED(hr) || !pTmpSurface )
 			goto CleanUp;
 
 		if ( pTmpSurface == pRenderTarget )
@@ -12246,6 +12289,11 @@ CleanUp:
 	if ( pTmpSurface )
 	{
 		pTmpSurface->Release();
+	}
+
+	if ( pRenderTarget )
+	{
+		pRenderTarget->Release();
 	}
 #else
 	Assert( 0 );
@@ -12795,6 +12843,7 @@ void CShaderAPIDx8::GetDX9LightState( LightState_t *state ) const
 	
 	state->m_nNumLights = m_DynamicState.m_NumLights;
 	state->m_bStaticLightVertex = m_pRenderMesh->HasColorMesh();
+	state->m_bStaticLightVertex3 = m_pRenderMesh->HasColorMesh3Basis();
 	state->m_bStaticLightTexel = false; // For now
 }
 

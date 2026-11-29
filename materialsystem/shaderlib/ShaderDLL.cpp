@@ -15,6 +15,7 @@
 #include "shaderlib_cvar.h"
 #include "mathlib/mathlib.h"
 #include "tier1/tier1.h"
+#include "filesystem.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -54,6 +55,52 @@ const MaterialSystem_Config_t *g_pConfig;
 // Interfaces/structures local to shaderlib
 //-----------------------------------------------------------------------------
 IShaderSystem* g_pSLShaderSystem;
+IFileSystem* g_pSLFileSystem;
+
+static FileHandle_t ShaderLib_OpenShaderFile( const char *pFileName )
+{
+	FileHandle_t hFile = g_pSLFileSystem->Open( pFileName, "rb", "DEFAULT_WRITE_PATH" );
+	if ( hFile == FILESYSTEM_INVALID_HANDLE )
+	{
+		hFile = g_pSLFileSystem->Open( pFileName, "rb", "EXECUTABLE_PATH" );
+	}
+	if ( hFile == FILESYSTEM_INVALID_HANDLE )
+	{
+		char szHl2Path[MAX_PATH];
+		V_snprintf( szHl2Path, sizeof( szHl2Path ), "hl2\\%s", pFileName );
+		hFile = g_pSLFileSystem->Open( szHl2Path, "rb", "EXECUTABLE_PATH" );
+	}
+	if ( hFile == FILESYSTEM_INVALID_HANDLE )
+	{
+		hFile = g_pSLFileSystem->Open( pFileName, "rb", "GAME" );
+	}
+	return hFile;
+}
+
+int ShaderLib_GetVCSDynamicCombos( const char *pShaderName, bool bVertexShader, int nDefaultDynamicCombos )
+{
+	if ( !g_pSLFileSystem || !pShaderName || !pShaderName[0] )
+		return 0;
+
+	char filename[MAX_PATH];
+	V_snprintf( filename, sizeof( filename ), "shaders\\%s\\%s.vcs", bVertexShader ? "vsh" : "psh", pShaderName );
+	FileHandle_t hFile = ShaderLib_OpenShaderFile( filename );
+	if ( hFile == FILESYSTEM_INVALID_HANDLE )
+	{
+		V_snprintf( filename, sizeof( filename ), "shaders\\fxc\\%s.vcs", pShaderName );
+		hFile = ShaderLib_OpenShaderFile( filename );
+	}
+	if ( hFile == FILESYSTEM_INVALID_HANDLE )
+		return nDefaultDynamicCombos;
+
+	int32 hdr[3] = { 0, 0, 0 }; // m_nVersion, m_nTotalCombos, m_nDynamicCombos
+	int nRead = g_pSLFileSystem->Read( hdr, sizeof( hdr ), hFile );
+	g_pSLFileSystem->Close( hFile );
+	if ( nRead == sizeof( hdr ) && hdr[2] > 0 )
+		return hdr[2];
+
+	return nDefaultDynamicCombos;
+}
 
 
 // Pattern necessary because shaders register themselves in global constructors
@@ -107,6 +154,7 @@ bool CShaderDLL::Connect( CreateInterfaceFn factory, bool bIsMaterialSystem )
 	g_pHardwareConfig =  (IMaterialSystemHardwareConfig*)factory( MATERIALSYSTEM_HARDWARECONFIG_INTERFACE_VERSION, NULL );
 	g_pConfig = (const MaterialSystem_Config_t*)factory( MATERIALSYSTEM_CONFIG_VERSION, NULL );
 	g_pSLShaderSystem =  (IShaderSystem*)factory( SHADERSYSTEM_INTERFACE_VERSION, NULL );
+	g_pSLFileSystem = (IFileSystem*)factory( "ShaderLibFileSystem001", NULL );
 
 	if ( !bIsMaterialSystem )
 	{
@@ -128,6 +176,7 @@ void CShaderDLL::Disconnect( bool bIsMaterialSystem )
 	g_pHardwareConfig = NULL;
 	g_pConfig = NULL;
 	g_pSLShaderSystem = NULL;
+	g_pSLFileSystem = NULL;
 }
 
 bool CShaderDLL::Connect( CreateInterfaceFn factory )

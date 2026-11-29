@@ -556,10 +556,14 @@ ChunkFileResult_t CEditGameClass::LoadKeyCallback(const char *szKey, const char 
 
 	char szToken[MAX_PATH];
 
+	// Support both legacy comma-delimited outputs and modern Hammer++/CS:GO/GMod/Source2013
+	// ESC (0x1B)-delimited VMF outputs seamlessly.
+	const char cDelim = ( szValue && strchr( szValue, '\x1b' ) != NULL ) ? '\x1b' : ',';
+
 	//
 	// Parse the target name.
 	//
-	const char *psz = nexttoken(szToken, szValue, ',');
+	const char *psz = nexttoken(szToken, szValue, cDelim);
 	if (szToken[0] != '\0')
 	{
 		pConnection->SetTargetName(szToken);
@@ -568,7 +572,7 @@ ChunkFileResult_t CEditGameClass::LoadKeyCallback(const char *szKey, const char 
 	//
 	// Parse the input name.
 	//
-	psz = nexttoken(szToken, psz, ',');
+	psz = nexttoken(szToken, psz, cDelim);
 	if (szToken[0] != '\0')
 	{
 		pConnection->SetInputName(szToken);
@@ -577,7 +581,7 @@ ChunkFileResult_t CEditGameClass::LoadKeyCallback(const char *szKey, const char 
 	//
 	// Parse the parameter override.
 	//
-	psz = nexttoken(szToken, psz, ',');
+	psz = nexttoken(szToken, psz, cDelim);
 	if (szToken[0] != '\0')
 	{
 		pConnection->SetParam(szToken);
@@ -586,7 +590,7 @@ ChunkFileResult_t CEditGameClass::LoadKeyCallback(const char *szKey, const char 
 	//
 	// Parse the delay.
 	//
-	psz = nexttoken(szToken, psz, ',');
+	psz = nexttoken(szToken, psz, cDelim);
 	if (szToken[0] != '\0')
 	{
 		pConnection->SetDelay((float)atof(szToken));
@@ -595,7 +599,7 @@ ChunkFileResult_t CEditGameClass::LoadKeyCallback(const char *szKey, const char 
 	//
 	// Parse the number of times to fire the output.
 	//
-	nexttoken(szToken, psz, ',');
+	nexttoken(szToken, psz, cDelim);
 	if (szToken[0] != '\0')
 	{
 		pConnection->SetTimesToFire(atoi(szToken));

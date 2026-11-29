@@ -139,7 +139,9 @@ BEGIN_VS_SHADER( UnlitTwoTexture_DX9, "Help for UnlitTwoTexture_DX9" )
 		if ( bDrawStandardPass )
 		{
 			BlendType_t nBlendType = EvaluateBlendRequirements( BASETEXTURE, true );
-			bool bFullyOpaque = (nBlendType != BT_BLENDADD) && (nBlendType != BT_BLEND) && !IS_FLAG_SET(MATERIAL_VAR_ALPHATEST); //dest alpha is free for special use
+			bool isTranslucent = IsAlphaModulating() || IS_FLAG_SET( MATERIAL_VAR_TRANSLUCENT ) ||
+				TextureIsTranslucent( BASETEXTURE, true ) || TextureIsTranslucent( TEXTURE2, true );
+			bool bFullyOpaque = !isTranslucent && (nBlendType != BT_BLENDADD) && (nBlendType != BT_BLEND) && !IS_FLAG_SET(MATERIAL_VAR_ALPHATEST); //dest alpha is free for special use
 
 			SHADOW_STATE
 			{
@@ -150,13 +152,6 @@ BEGIN_VS_SHADER( UnlitTwoTexture_DX9, "Help for UnlitTwoTexture_DX9" )
 				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER1, true );
 
 				s_pShaderShadow->EnableSRGBWrite( true );
-
-				// Either we've got a constant modulation
-				bool isTranslucent = IsAlphaModulating();
-
-				// Or we've got a texture alpha on either texture
-				isTranslucent = isTranslucent || TextureIsTranslucent( BASETEXTURE, true ) ||
-					TextureIsTranslucent( TEXTURE2, true );
 
 				if ( isTranslucent )
 				{

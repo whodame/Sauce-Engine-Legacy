@@ -484,7 +484,7 @@ void Shader_DecalDrawPoly( CDecalVert *v, IMaterial *pMaterial, SurfaceHandle_t 
 		// Check to see if we are in a material page.
 		meshBuilder.TexCoord2f( 0, Vector2DExpand( v->m_ctCoords ) );
 		meshBuilder.TexCoord2f( 1, Vector2DExpand( v->m_cLMCoords ) );
-		meshBuilder.TexCoord1f( 2, flOffset );
+		meshBuilder.TexCoord2f( 2, flOffset, 0.0f );
 		if ( vertexFormat & VERTEX_TANGENT_SPACE )
 		{
 			meshBuilder.TangentS3fv( tangentS.Base() ); 
@@ -2120,7 +2120,7 @@ void R_DrawDecalsAllImmediate_Gathered( IMatRenderContext *pRenderContext, decal
 			meshBuilder.Color4ubv( color );
 			meshBuilder.TexCoord2f( 0, pVerts->m_ctCoords.x, pVerts->m_ctCoords.y  );
 			meshBuilder.TexCoord2f( 1, pVerts->m_cLMCoords.x,  pVerts->m_cLMCoords.y );
-			meshBuilder.TexCoord1f( 2, flOffset );
+			meshBuilder.TexCoord2f( 2, flOffset, 0.0f );
 			if ( vertexFormat & VERTEX_TANGENT_SPACE )
 			{
 				meshBuilder.TangentS3fv( vecTangentS.Base() ); 
@@ -2258,7 +2258,7 @@ void R_DrawDecalsAllImmediate( IMatRenderContext *pRenderContext, int iGroup, in
 					meshBuilder.Color4ubv( color );
 					meshBuilder.TexCoord2f( 0, pVerts->m_ctCoords.x, pVerts->m_ctCoords.y  );
 					meshBuilder.TexCoord2f( 1, pVerts->m_cLMCoords.x,  pVerts->m_cLMCoords.y );
-					meshBuilder.TexCoord1f( 2, flOffset );
+					meshBuilder.TexCoord2f( 2, flOffset, 0.0f );
 					if ( vertexFormat & VERTEX_TANGENT_SPACE )
 					{
 						meshBuilder.TangentS3fv( vecTangentS.Base() ); 
@@ -2582,7 +2582,7 @@ void R_DrawDecalsAll_Gathered( IMatRenderContext *pRenderContext, decal_t **ppDe
 			meshBuilder.Color4ubv( color );
 			meshBuilder.TexCoord2f( 0, pVerts->m_ctCoords.x, pVerts->m_ctCoords.y  );
 			meshBuilder.TexCoord2f( 1, pVerts->m_cLMCoords.x, pVerts->m_cLMCoords.y );
-			meshBuilder.TexCoord1f( 2, flOffset );
+			meshBuilder.TexCoord2f( 2, flOffset, 0.0f );
 			if ( vertexFormat & VERTEX_TANGENT_SPACE )
 			{
 				meshBuilder.TangentS3fv( vecTangentS.Base() ); 
@@ -2821,7 +2821,7 @@ void R_DrawDecalsAll( IMatRenderContext *pRenderContext, int iGroup, int iTreeTy
 					meshBuilder.Color4ubv( color );
 					meshBuilder.TexCoord2f( 0, pVerts->m_ctCoords.x, pVerts->m_ctCoords.y  );
 					meshBuilder.TexCoord2f( 1, pVerts->m_cLMCoords.x, pVerts->m_cLMCoords.y );
-					meshBuilder.TexCoord1f( 2, flOffset );
+					meshBuilder.TexCoord2f( 2, flOffset, 0.0f );
 					if ( vertexFormat & VERTEX_TANGENT_SPACE )
 					{
 						meshBuilder.TangentS3fv( vecTangentS.Base() ); 

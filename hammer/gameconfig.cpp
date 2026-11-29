@@ -192,16 +192,112 @@ BOOL CGameConfig::Import(std::fstream& file, float fVersion)
 
 
 //-----------------------------------------------------------------------------
+//-----------------------------------------------------------------------------
+// Purpose: Resolves portable/relative paths (or stale hardcoded paths from
+//          another install location) against the Hammer bin/ and root dirs.
+//-----------------------------------------------------------------------------
+static bool HammerPathExists( const char *pszPath )
+{
+	return pszPath && pszPath[0] != '\0' && ( _access( pszPath, 0 ) == 0 );
+}
+
+static void GetHammerPortableDirs( char *pszBinDir, size_t nBinSize, char *pszRootDir, size_t nRootSize )
+{
+	APP()->GetDirectory( DIR_PROGRAM, pszBinDir );
+	Q_FixSlashes( pszBinDir );
+	Q_StripTrailingSlash( pszBinDir );
+
+	Q_strncpy( pszRootDir, pszBinDir, nRootSize );
+	const char *pszLastSlash = strrchr( pszRootDir, CORRECT_PATH_SEPARATOR );
+	if ( pszLastSlash && Q_stricmp( pszLastSlash + 1, "bin" ) == 0 )
+	{
+		Q_StripLastDir( pszRootDir, nRootSize );
+		Q_StripTrailingSlash( pszRootDir );
+	}
+}
+
+static void ResolvePortableHammerPath( char *pszOut, size_t nOutSize, const char *pszRaw, const char *pszBinDir, const char *pszRootDir, const char *pszFallbackRelToRoot, bool bFallbackInBin, bool bCheckGameInfo )
+{
+	char szTemp[MAX_PATH];
+	Q_strncpy( szTemp, pszRaw ? pszRaw : "", sizeof( szTemp ) );
+	Q_FixSlashes( szTemp );
+
+	// Expand relative paths (e.g. "..\hl2", "vbsp.exe", "sauce_hl2.fgd") against bin/
+	if ( szTemp[0] != '\0' && !Q_IsAbsolutePath( szTemp ) )
+	{
+		Q_MakeAbsolutePath( pszOut, (int)nOutSize, szTemp, pszBinDir );
+		Q_RemoveDotSlashes( pszOut );
+		Q_StripTrailingSlash( pszOut );
+		return;
+	}
+
+	Q_strncpy( pszOut, szTemp, nOutSize );
+	Q_StripTrailingSlash( pszOut );
+
+	// Check if existing absolute path is valid on this machine
+	bool bExists = false;
+	if ( bCheckGameInfo )
+	{
+		char szGameInfo[MAX_PATH];
+		Q_snprintf( szGameInfo, sizeof( szGameInfo ), "%s%cgameinfo.txt", pszOut, CORRECT_PATH_SEPARATOR );
+		bExists = HammerPathExists( szGameInfo );
+	}
+	else
+	{
+		bExists = HammerPathExists( pszOut );
+	}
+
+	// If hardcoded path does not exist (e.g. archive extracted to a different folder/drive),
+	// automatically relocate relative to this Hammer installation!
+	if ( !bExists && pszFallbackRelToRoot && pszFallbackRelToRoot[0] != '\0' )
+	{
+		char szCandidate[MAX_PATH];
+		const char *pszBase = bFallbackInBin ? pszBinDir : pszRootDir;
+		if ( Q_strcmp( pszFallbackRelToRoot, "." ) == 0 )
+		{
+			Q_strncpy( szCandidate, pszBase, sizeof( szCandidate ) );
+		}
+		else
+		{
+			Q_snprintf( szCandidate, sizeof( szCandidate ), "%s%c%s", pszBase, CORRECT_PATH_SEPARATOR, pszFallbackRelToRoot );
+		}
+		Q_FixSlashes( szCandidate );
+		Q_RemoveDotSlashes( szCandidate );
+		Q_StripTrailingSlash( szCandidate );
+
+		bool bCandidateOk = false;
+		if ( bCheckGameInfo )
+		{
+			char szGameInfo[MAX_PATH];
+			Q_snprintf( szGameInfo, sizeof( szGameInfo ), "%s%cgameinfo.txt", szCandidate, CORRECT_PATH_SEPARATOR );
+			bCandidateOk = HammerPathExists( szGameInfo );
+		}
+		else
+		{
+			bCandidateOk = HammerPathExists( szCandidate );
+		}
+
+		if ( bCandidateOk )
+		{
+			Q_strncpy( pszOut, szCandidate, nOutSize );
+		}
+	}
+}
+
+//-----------------------------------------------------------------------------
 // Purpose: Loads this game configuration from a keyvalue block.
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
 bool CGameConfig::Load(KeyValues *pkv)
 {
 	char szKey[MAX_PATH];
+	char szBinDir[MAX_PATH];
+	char szRootDir[MAX_PATH];
+	GetHammerPortableDirs( szBinDir, sizeof( szBinDir ), szRootDir, sizeof( szRootDir ) );
 
 	// We should at least be able to get the game name and the game dir.
 	Q_strncpy(szName, pkv->GetName(), sizeof(szName));
-	Q_strncpy(m_szModDir, pkv->GetString("GameDir"), sizeof(m_szModDir));
+	ResolvePortableHammerPath( m_szModDir, sizeof(m_szModDir), pkv->GetString("GameDir"), szBinDir, szRootDir, "hl2", false, true );
 
 	// Try to get the Hammer settings.
 	KeyValues *pkvHammer = pkv->FindKey("Hammer");
@@ -219,7 +315,17 @@ bool CGameConfig::Load(KeyValues *pkv)
 		const char *pszGameData = pkvHammer->GetString(szKey);
 		if (pszGameData[0] != '\0')
 		{
-			GDFiles.Add(pszGameData);
+			char szResolvedGD[MAX_PATH];
+			const char *pszBaseName = Q_UnqualifiedFileName( pszGameData );
+			// Automatically migrate legacy stripped sauce_hl2.fgd to official Mapbase halflife2.fgd
+			if ( pszBaseName && Q_stricmp( pszBaseName, "sauce_hl2.fgd" ) == 0 )
+			{
+				pszGameData = "halflife2.fgd";
+				pszBaseName = "halflife2.fgd";
+			}
+			ResolvePortableHammerPath( szResolvedGD, sizeof( szResolvedGD ), pszGameData, szBinDir, szRootDir,
+				( pszBaseName && pszBaseName[0] ) ? pszBaseName : "halflife2.fgd", true, false );
+			GDFiles.Add(szResolvedGD);
 			nGDFiles++;
 		}
 		else
@@ -240,16 +346,16 @@ bool CGameConfig::Load(KeyValues *pkv)
 
 	m_nDefaultLightmapScale = pkvHammer->GetInt("DefaultLightmapScale", DEFAULT_LIGHTMAP_SCALE);
 
-	Q_strncpy(szExecutable, pkvHammer->GetString("GameExe"), sizeof(szExecutable));
+	ResolvePortableHammerPath( szExecutable, sizeof(szExecutable), pkvHammer->GetString("GameExe"), szBinDir, szRootDir, "hl2.exe", false, false );
 	Q_strncpy(szDefaultSolid, pkvHammer->GetString("DefaultSolidEntity"), sizeof(szDefaultSolid));
 	Q_strncpy(szDefaultPoint, pkvHammer->GetString("DefaultPointEntity"), sizeof(szDefaultPoint));
 
-	Q_strncpy(szBSP, pkvHammer->GetString("BSP"), sizeof(szBSP));
-	Q_strncpy(szVIS, pkvHammer->GetString("Vis"), sizeof(szVIS));
-	Q_strncpy(szLIGHT, pkvHammer->GetString("Light"), sizeof(szLIGHT));
-	Q_strncpy(m_szGameExeDir, pkvHammer->GetString("GameExeDir"), sizeof(m_szGameExeDir));
-	Q_strncpy(szMapDir, pkvHammer->GetString("MapDir"), sizeof(szMapDir));
-	Q_strncpy(szBSPDir, pkvHammer->GetString("BSPDir"), sizeof(szBSPDir));
+	ResolvePortableHammerPath( szBSP, sizeof(szBSP), pkvHammer->GetString("BSP"), szBinDir, szRootDir, "vbsp.exe", true, false );
+	ResolvePortableHammerPath( szVIS, sizeof(szVIS), pkvHammer->GetString("Vis"), szBinDir, szRootDir, "vvis.exe", true, false );
+	ResolvePortableHammerPath( szLIGHT, sizeof(szLIGHT), pkvHammer->GetString("Light"), szBinDir, szRootDir, "vrad.exe", true, false );
+	ResolvePortableHammerPath( m_szGameExeDir, sizeof(m_szGameExeDir), pkvHammer->GetString("GameExeDir"), szBinDir, szRootDir, ".", false, false );
+	ResolvePortableHammerPath( szMapDir, sizeof(szMapDir), pkvHammer->GetString("MapDir"), szBinDir, szRootDir, "hl2\\maps", false, false );
+	ResolvePortableHammerPath( szBSPDir, sizeof(szBSPDir), pkvHammer->GetString("BSPDir"), szBinDir, szRootDir, "hl2\\maps", false, false );
 
 	SetCordonTexture( pkvHammer->GetString("CordonTexture", "BLACK") );
 
@@ -457,7 +563,7 @@ void CGameConfig::LoadGDFiles(void)
 		{
 			CMapWorld *pWorld = pDoc->GetMapWorld();
 			pWorld->SetClass(GD.ClassForName(pWorld->GetClassName()));
-			pWorld->EnumChildren((ENUMMAPCHILDRENPROC)UpdateClassPointer, (DWORD)&GD, MAPCLASS_TYPE(CMapEntity));
+			pWorld->EnumChildren((ENUMMAPCHILDRENPROC)UpdateClassPointer, (DWORD_PTR)&GD, MAPCLASS_TYPE(CMapEntity));
 		}
 	}
 }

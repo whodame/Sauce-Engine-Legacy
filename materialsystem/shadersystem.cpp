@@ -334,6 +334,14 @@ void CShaderSystem::LoadAllShaderDLLs( )
 		LoadShaderDLL( buf );
 	}
 
+	// Load LUX SM3.0 shader suite after stdshader_dx9 so LUX_*, SDK_*, and upgraded stock shaders take priority
+	// while preserving all non-replaced shaders (PBR, Lightmapped_4WayBlend, Portal, Debug*, etc.) in stdshader_dx9.
+	// Respects -nolux inside lux_shaders_dx9's CShaderDLL::Connect().
+	if ( dxSupportLevel >= 9 && HardwareConfig()->SupportsShaderModel_3_0() )
+	{
+		LoadShaderDLL( "lux_shaders_dx9" DLL_EXT_STRING );
+	}
+
 	const char *pShaderName = NULL;
 #ifdef _DEBUG
 	pShaderName = CommandLine()->ParmValue( "-shader" );

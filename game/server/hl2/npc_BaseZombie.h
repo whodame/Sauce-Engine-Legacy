@@ -42,6 +42,11 @@ extern int AE_ZOMBIE_POUND;
 #define ZOMBIE_BLOOD_RIGHT_HAND		1
 #define ZOMBIE_BLOOD_BOTH_HANDS		2
 #define ZOMBIE_BLOOD_BITE			3
+
+#ifdef MAPBASE
+	#define SF_ZOMBIE_NO_TORSO ( 1 << 15 )
+	#define SF_ZOMBIE_NO_HEADCRAB_SPAWN ( 1 << 16 )
+#endif
 	
 
 enum HeadcrabRelease_t
@@ -137,7 +142,14 @@ public:
 	}
 
 	int MeleeAttack1Conditions ( float flDot, float flDist );
-	virtual float GetClawAttackRange() const { return ZOMBIE_MELEE_REACH; }
+	virtual float GetClawAttackRange() const 
+	{ 
+#ifdef MAPBASE
+		return m_flMeleeReach; 
+#else
+		return ZOMBIE_MELEE_REACH;
+#endif
+	}
 
 	// No range attacks
 	int RangeAttack1Conditions ( float flDot, float flDist ) { return( 0 ); }
@@ -181,10 +193,18 @@ public:
 
 	// Headcrab releasing/breaking apart
 	void RemoveHead( void );
+#ifdef MAPBASE
+	bool CanFlinch( void );
+	virtual void SetModel( const char *szModelName );
+#endif
 	virtual void SetZombieModel( void ) { };
 	virtual void BecomeTorso( const Vector &vecTorsoForce, const Vector &vecLegsForce );
 	virtual bool CanBecomeLiveTorso() { return false; }
+#ifdef MAPBASE
+	virtual bool HeadcrabFits( CBaseAnimating *pCrab, const Vector *vecOrigin = NULL );
+#else
 	virtual bool HeadcrabFits( CBaseAnimating *pCrab );
+#endif
 	void ReleaseHeadcrab( const Vector &vecOrigin, const Vector &vecVelocity, bool fRemoveHead, bool fRagdollBody, bool fRagdollCrab = false );
 	void SetHeadcrabSpawnLocation( int iCrabAttachment, CBaseAnimating *pCrab );
 
@@ -250,6 +270,12 @@ protected:
 
 	float	m_flNextFlinch;
 
+#ifdef MAPBASE
+	float m_flMeleeReach;
+	float m_flMaxDistToSwat;
+	int m_iMaxObjMassToSwat;
+#endif
+
 	bool m_bHeadShot;			// Used to determine the survival of our crab beyond our death.
 
 	//
@@ -259,6 +285,10 @@ protected:
 	float	m_flBurnDamageResetTime;	// Time at which we reset the burn damage.
 
 	EHANDLE m_hPhysicsEnt;
+#ifdef MAPBASE
+	COutputEHANDLE m_OnSwattedProp;
+	COutputEHANDLE m_OnCrab;
+#endif
 
 	float m_flNextMoanSound;
 	float m_flNextSwat;

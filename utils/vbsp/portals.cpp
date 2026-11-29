@@ -921,6 +921,10 @@ void FindAreas_r (node_t *node)
 }
 
 
+#ifdef MAPBASE
+extern qboolean	noleaktest;
+#endif
+
 void ReportAreaportalLeak( tree_t *tree, node_t *node )
 {
 	portal_t *p, *pStart = NULL;
@@ -968,6 +972,14 @@ void ReportAreaportalLeak( tree_t *tree, node_t *node )
 			AreaportalLeakFile( tree, pStart, pBest, pBest->nodes[s] );
 		}
 	}
+
+#ifdef MAPBASE
+	if ( !noleaktest )
+	{
+		Warning( "--- AREAPORTAL LEAK ---\n" );
+		exit( 0 );
+	}
+#endif
 }
 
 

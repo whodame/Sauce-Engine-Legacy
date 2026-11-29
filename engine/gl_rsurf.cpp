@@ -57,7 +57,7 @@
 #define BACKFACE_EPSILON	-0.01f
 
 #define BRUSHMODEL_DECAL_SORT_GROUP		MAX_MAT_SORT_GROUPS
-const int MAX_VERTEX_FORMAT_CHANGES = 128;
+const int MAX_VERTEX_FORMAT_CHANGES = 1024;
 int g_MaxLeavesVisible = 512;
 
 //-----------------------------------------------------------------------------
@@ -897,10 +897,10 @@ void Shader_DrawChainsStatic( const CMSurfaceSortList &sortList, int nSortGroup,
 				{
 					if ( bWarn )
 					{
-						Warning( "Too many vertex format changes in frame, whole world not rendered\n" );
+						Warning( "Too many vertex format changes in frame, flushing batch\n" );
 						bWarn = false;
 					}
-					continue;
+					break;
 				}
 			}
 
@@ -1152,25 +1152,35 @@ void Shader_DrawSurfaceDebuggingInfo( const CUtlVector<msurface2_t *> &surfaceLi
 //-----------------------------------------------------------------------------
 void Shader_DrawWireframePolygons( const CUtlVector<msurface2_t *> &surfaceList )
 {
-	int nLineCount = 0;
+	int nTotalLineCount = 0;
 	for ( int i = 0; i < surfaceList.Count(); i++ )
 	{
 		int nCount = MSurf_VertCount( surfaceList[i] );
 		if (nCount >= 3)
 		{
-			nLineCount += nCount;
+			nTotalLineCount += nCount;
 		}
 	}
 
-	if (nLineCount == 0)
+	if (nTotalLineCount == 0)
 		return;
 
 	CMatRenderContextPtr pRenderContext( materials );
 
 	pRenderContext->Bind( g_materialWorldWireframe );
+	int nMaxVerts = pRenderContext->GetMaxVerticesToRender( g_materialWorldWireframe );
+	int nMaxIndices = pRenderContext->GetMaxIndicesToRender();
+	int nMaxLinesPerBatch = MIN( nMaxVerts, nMaxIndices ) / 2;
+	if ( nMaxLinesPerBatch < 1 )
+		return;
+
+	int nRemainingLines = nTotalLineCount;
+	int nBatchLines = MIN( nRemainingLines, nMaxLinesPerBatch );
+	int nWrittenLines = 0;
+
 	IMesh *pMesh = pRenderContext->GetDynamicMesh( false );
 	CMeshBuilder meshBuilder;
-	meshBuilder.Begin( pMesh, MATERIAL_LINES, nLineCount );
+	meshBuilder.Begin( pMesh, MATERIAL_LINES, nBatchLines );
 
 	for ( int i = 0; i < surfaceList.Count(); i++ )
 	{
@@ -1186,6 +1196,17 @@ void Shader_DrawWireframePolygons( const CUtlVector<msurface2_t *> &surfaceList 
 			Vector vecPrevPos = host_state.worldbrush->vertexes[nVertIndex].position;
 			for (int v = 0; v < nCount; ++v )
 			{
+				if ( nWrittenLines >= nBatchLines )
+				{
+					meshBuilder.End();
+					pMesh->Draw();
+					nRemainingLines -= nWrittenLines;
+					nBatchLines = MIN( nRemainingLines, nMaxLinesPerBatch );
+					nWrittenLines = 0;
+					pMesh = pRenderContext->GetDynamicMesh( false );
+					meshBuilder.Begin( pMesh, MATERIAL_LINES, nBatchLines );
+				}
+
 				// world-space vertex
 				nVertIndex = host_state.worldbrush->vertindices[nFirstVertIndex + v];
 				Vector& vec = host_state.worldbrush->vertexes[nVertIndex].position;
@@ -1195,6 +1216,7 @@ void Shader_DrawWireframePolygons( const CUtlVector<msurface2_t *> &surfaceList 
 				meshBuilder.AdvanceVertex();
 				meshBuilder.Position3fv( vec.Base() );
 				meshBuilder.AdvanceVertex();
+				++nWrittenLines;
 
 				vecPrevPos = vec;
 			}
@@ -3598,10 +3620,10 @@ void Shader_BrushSurface( SurfaceHandle_t surfID, model_t *model, IClientEntity 
 
 
 // UNDONE: These are really guesses.  Do we ever exceed these limits?
-const int MAX_TRANS_NODES = 256;
-const int MAX_TRANS_DECALS = 256;
-const int MAX_TRANS_BATCHES = 1024;
-const int MAX_TRANS_SURFACES = 1024;
+const int MAX_TRANS_NODES = 1024;
+const int MAX_TRANS_DECALS = 1024;
+const int MAX_TRANS_BATCHES = 4096;
+const int MAX_TRANS_SURFACES = 4096;
 
 class CBrushBatchRender
 {

@@ -8,6 +8,7 @@
 #include "shaderapi/ishaderapi.h"
 #include "shaderapi/ishadershadow.h"
 #include "materialsystem/imaterialvar.h"
+#include "shaderlib/cshader.h"
 
 class skin_vs20_Static_Index
 {
@@ -36,7 +37,10 @@ public:
 	int GetIndex() const
 	{
 		Assert( m_bUSE_STATIC_CONTROL_FLOW );
-		return ( 48 * m_nUSE_STATIC_CONTROL_FLOW ) + 0;
+		static int s_nDyn = 0;
+		if ( !s_nDyn ) s_nDyn = ShaderLib_GetVCSDynamicCombos( "skin_vs20", true, 48 );
+		int nDyn = s_nDyn ? s_nDyn : 48;
+		return ( nDyn * m_nUSE_STATIC_CONTROL_FLOW ) + 0;
 	}
 };
 
@@ -50,12 +54,14 @@ class skin_vs20_Dynamic_Index
 	unsigned int m_nSKINNING : 2;
 	unsigned int m_nLIGHTING_PREVIEW : 2;
 	unsigned int m_nNUM_LIGHTS : 2;
+	unsigned int m_nSTATIC_LIGHT : 2;
 #ifdef _DEBUG
 	bool m_bCOMPRESSED_VERTS : 1;
 	bool m_bDOWATERFOG : 1;
 	bool m_bSKINNING : 1;
 	bool m_bLIGHTING_PREVIEW : 1;
 	bool m_bNUM_LIGHTS : 1;
+	bool m_bSTATIC_LIGHT : 1;
 #endif	// _DEBUG
 public:
 	void SetCOMPRESSED_VERTS( int i )
@@ -102,6 +108,14 @@ public:
 		m_bNUM_LIGHTS = true;
 #endif	// _DEBUG
 	}
+	void SetSTATIC_LIGHT( int i )
+	{
+		Assert( i >= 0 && i <= 2 );
+		m_nSTATIC_LIGHT = i;
+#ifdef _DEBUG
+		m_bSTATIC_LIGHT = true;
+#endif	// _DEBUG
+	}
 
 	skin_vs20_Dynamic_Index()
 	{
@@ -110,23 +124,29 @@ public:
 		m_nSKINNING = 0;
 		m_nLIGHTING_PREVIEW = 0;
 		m_nNUM_LIGHTS = 0;
+		m_nSTATIC_LIGHT = 0;
 #ifdef _DEBUG
 		m_bCOMPRESSED_VERTS = false;
 		m_bDOWATERFOG = false;
 		m_bSKINNING = false;
 		m_bLIGHTING_PREVIEW = false;
 		m_bNUM_LIGHTS = false;
+		m_bSTATIC_LIGHT = false;
 #endif	// _DEBUG
 	}
 
 	int GetIndex() const
 	{
 		Assert( m_bCOMPRESSED_VERTS && m_bDOWATERFOG && m_bSKINNING && m_bLIGHTING_PREVIEW && m_bNUM_LIGHTS );
-		return ( 1 * m_nCOMPRESSED_VERTS ) + ( 2 * m_nDOWATERFOG ) + ( 4 * m_nSKINNING ) + ( 8 * m_nLIGHTING_PREVIEW ) + ( 16 * m_nNUM_LIGHTS ) + 0;
+		static int s_nDyn = 0;
+		if ( !s_nDyn ) s_nDyn = ShaderLib_GetVCSDynamicCombos( "skin_vs20", true, 48 );
+		int nDyn = s_nDyn ? s_nDyn : 48;
+		int nBase = ( 1 * m_nCOMPRESSED_VERTS ) + ( 2 * m_nDOWATERFOG ) + ( 4 * m_nSKINNING ) + ( 8 * m_nLIGHTING_PREVIEW ) + ( 16 * m_nNUM_LIGHTS );
+		return ( nDyn >= 144 ) ? ( nBase + ( 48 * m_nSTATIC_LIGHT ) ) : nBase;
 	}
 };
 
-#define shaderDynamicTest_skin_vs20 vsh_forgot_to_set_dynamic_COMPRESSED_VERTS + vsh_forgot_to_set_dynamic_DOWATERFOG + vsh_forgot_to_set_dynamic_SKINNING + vsh_forgot_to_set_dynamic_LIGHTING_PREVIEW + vsh_forgot_to_set_dynamic_NUM_LIGHTS
+#define shaderDynamicTest_skin_vs20 vsh_forgot_to_set_dynamic_COMPRESSED_VERTS + vsh_forgot_to_set_dynamic_DOWATERFOG + vsh_forgot_to_set_dynamic_SKINNING + vsh_forgot_to_set_dynamic_LIGHTING_PREVIEW + vsh_forgot_to_set_dynamic_NUM_LIGHTS + vsh_forgot_to_set_dynamic_STATIC_LIGHT
 
 
 #endif	// SKIN_VS20_H

@@ -70,6 +70,13 @@ public:
 		std::string *pString = (std::string *)fieldInfo.pField;
 		return pString->empty();
 	}
+
+	virtual bool Parse( const SaveRestoreFieldInfo_t &fieldInfo, char const *szValue )
+	{
+		std::string *pString = (std::string *)fieldInfo.pField;
+		pString->assign( szValue ? szValue : "" );
+		return true;
+	}
 };
 
 //-------------------------------------
@@ -84,5 +91,8 @@ inline ISaveRestoreOps *GetStdStringDataOps()
 
 #define DEFINE_STDSTRING(name) \
 	{ FIELD_CUSTOM, #name, { offsetof(classNameTypedef,name), 0 }, 1, FTYPEDESC_SAVE, NULL, GetStdStringDataOps(), NULL }
+
+#define DEFINE_KEYSTDSTRING(name,mapname) \
+	{ FIELD_CUSTOM, #name, { offsetof(classNameTypedef,name), 0 }, 1, FTYPEDESC_SAVE | FTYPEDESC_KEY, mapname, GetStdStringDataOps(), NULL }
 
 #endif // STDSTRING_H

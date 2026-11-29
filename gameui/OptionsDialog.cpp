@@ -35,6 +35,7 @@
 #include "OptionsSubHaptics.h"
 #endif
 #include "ModInfo.h"
+#include "filesystem.h"
 
 using namespace vgui;
 
@@ -98,7 +99,10 @@ COptionsDialog::COptionsDialog(vgui::Panel *parent) : PropertyDialog(parent, "Op
 	AddPage(m_pOptionsSubVideo, "#GameUI_Video");
 
 	// Language selection page
-	AddPage(new COptionsSubLanguage(this), "#GameUI_Language");
+	if ( g_pFullFileSystem->FileExists( "Resource/OptionsSubLanguage.res" ) )
+	{
+		AddPage(new COptionsSubLanguage(this), "#GameUI_Language");
+	}
 
 	if ( !ModInfo().IsSinglePlayerOnly() ) 
 	{

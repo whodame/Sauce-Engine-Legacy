@@ -58,12 +58,50 @@ DEFINE_WINDOWED_APPLICATION_OBJECT_GLOBALVAR( g_ApplicationObject );
 
 
 //-----------------------------------------------------------------------------
+// Error spew handler (installed early so Create() errors show a dialog)
+//-----------------------------------------------------------------------------
+SpewRetval_t HammerSpewFunc( SpewType_t type, tchar const *pMsg )
+{
+	if ( type == SPEW_ASSERT )
+	{
+		return SPEW_DEBUGGER;
+	}
+	else if( type == SPEW_ERROR )
+	{
+		MessageBox( NULL, pMsg, "Hammer Error", MB_OK | MB_ICONSTOP );
+		return SPEW_ABORT;
+	}
+	else
+	{
+		return SPEW_CONTINUE;
+	}
+}
+
+//-----------------------------------------------------------------------------
 // Create all singleton systems
 //-----------------------------------------------------------------------------
 bool CHammerApp::Create( )
 {
+	SpewOutputFunc( HammerSpewFunc );
+
 	// Save some memory so engine/hammer isn't so painful
 	CommandLine()->AppendParm( "-disallowhwmorph", NULL );
+
+	// Check hammer_dll.dll upfront via SearchPathA (without executing DllMain/unload
+	// on the static MFC DLL) so a missing build reports a clear message instead of
+	// crashing during partial AppSystem teardown.
+	char szHammerDllPath[MAX_PATH];
+	if ( !SearchPathA( NULL, "hammer_dll.dll", NULL, sizeof( szHammerDllPath ), szHammerDllPath, NULL ) )
+	{
+		MessageBoxA(
+			NULL,
+			"Unable to find hammer_dll.dll.\n\n"
+			"Hammer requires hammer_dll.dll next to hammer.exe.\n"
+			"Rebuild the hammer_dll target with waf (requires VS 2022 C++ ATL/MFC x64).",
+			"Hammer - Missing hammer_dll.dll",
+			MB_OK | MB_ICONERROR );
+		return false;
+	}
 
 	IAppSystem *pSystem;
 
@@ -80,6 +118,11 @@ bool CHammerApp::Create( )
 
 	AppModule_t fileSystemModule = LoadModule( pFileSystemDLL );
 	g_pFileSystem = (IFileSystem*)AddSystem( fileSystemModule, FILESYSTEM_INTERFACE_VERSION );
+	if ( !g_pFileSystem )
+	{
+		Error( "Unable to load filesystem DLL (%s)!\n", pFileSystemDLL );
+		return false;
+	}
 
 	FileSystem_SetBasePaths( g_pFileSystem );
 
@@ -128,25 +171,6 @@ void CHammerApp::Destroy()
 	g_pInputSystem = NULL;
 }
 
-
-//-----------------------------------------------------------------------------
-//-----------------------------------------------------------------------------
-SpewRetval_t HammerSpewFunc( SpewType_t type, tchar const *pMsg )
-{
-	if ( type == SPEW_ASSERT )
-	{
-		return SPEW_DEBUGGER;
-	}
-	else if( type == SPEW_ERROR )
-	{
-		MessageBox( NULL, pMsg, "Hammer Error", MB_OK | MB_ICONSTOP );
-		return SPEW_ABORT;
-	}
-	else
-	{
-		return SPEW_CONTINUE;
-	}
-}
 
 //-----------------------------------------------------------------------------
 // Init, shutdown

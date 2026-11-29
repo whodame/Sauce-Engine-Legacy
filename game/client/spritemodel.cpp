@@ -227,6 +227,12 @@ bool CEngineSprite::Init( const char *pName )
 	}
 
 	m_width = m_height = m_numFrames = 1;
+	m_orientation = C_SpriteRenderer::SPR_VP_PARALLEL_UPRIGHT;
+	m_hudSpriteColor[0] = m_hudSpriteColor[1] = m_hudSpriteColor[2] = 1.0f;
+	up = 0.5f;
+	down = -0.5f;
+	left = -0.5f;
+	right = 0.5f;
 
 	Assert( g_pVideo != NULL );
 	
@@ -272,7 +278,8 @@ bool CEngineSprite::Init( const char *pName )
 		KeyValues *kv = new KeyValues( "vmt" );
 		if ( !kv->LoadFromFile( g_pFullFileSystem, pMaterialPath, "GAME" ) )
 		{
-			Warning( "Unable to load sprite material %s!\n", pMaterialPath );
+			DevWarning( "Unable to load sprite material %s!\n", pMaterialPath );
+			kv->deleteThis();
 			return false;
 		}
 
@@ -309,6 +316,10 @@ bool CEngineSprite::Init( const char *pName )
 
 	IMaterialVar *orientationVar = m_material[0]->FindVarFast( "$spriteorientation", &spriteOrientationCache );
 	m_orientation = orientationVar ? orientationVar->GetIntValue() : C_SpriteRenderer::SPR_VP_PARALLEL_UPRIGHT;
+	if ( m_orientation < C_SpriteRenderer::SPR_VP_PARALLEL_UPRIGHT || m_orientation > C_SpriteRenderer::SPR_VP_PARALLEL_ORIENTED )
+	{
+		m_orientation = C_SpriteRenderer::SPR_VP_PARALLEL_UPRIGHT;
+	}
 
 	IMaterialVar *originVar = m_material[0]->FindVarFast( "$spriteorigin", &spriteOriginCache );
 	Vector origin, originVarValue;
@@ -407,7 +418,7 @@ void CEngineSprite::GetHUDSpriteColor( float* color )
 static unsigned int frameCache = 0;
 IMaterial *CEngineSprite::GetMaterial( RenderMode_t nRenderMode, int nFrame ) 
 {
-	if ( nRenderMode == kRenderNone || nRenderMode == kRenderEnvironmental )
+	if ( nRenderMode == kRenderNone || nRenderMode == kRenderEnvironmental || nRenderMode < 0 || nRenderMode >= kRenderModeCount )
 		return NULL;
 
 	if ( IsVideo() )
@@ -437,6 +448,8 @@ void CEngineSprite::SetFrame( RenderMode_t nRenderMode, int nFrame )
 		return;
 	}
 
+	if ( nRenderMode < 0 || nRenderMode >= kRenderModeCount )
+		return;
 
 	IMaterial *pMaterial = m_material[nRenderMode];
 	if ( !pMaterial )
@@ -511,8 +524,12 @@ void CEngineSprite::DrawFrameOfSize( RenderMode_t nRenderMode, int frame, int x,
 
 	SetFrame( nRenderMode, frame );
 
+	IMaterial *pMaterial = GetMaterial( nRenderMode );
+	if ( !pMaterial )
+		return;
+
 	CMatRenderContextPtr pRenderContext( materials );
-	IMesh* pMesh = pRenderContext->GetDynamicMesh( true, NULL, NULL, GetMaterial( nRenderMode ) );
+	IMesh* pMesh = pRenderContext->GetDynamicMesh( true, NULL, NULL, pMaterial );
 
 	CMeshBuilder meshBuilder;
 	meshBuilder.Begin( pMesh, MATERIAL_QUADS, 1 );

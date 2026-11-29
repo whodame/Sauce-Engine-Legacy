@@ -50,6 +50,8 @@ enum GDIV_TYPE
 	ivAngleNegativePitch,	// used for instance rotating when just a pitch value is present
 	ivInstanceVariable,		// used for instance variables for easy hammer editing
 	ivInstanceParm,			// used for instance parameter declaration
+	ivScript,				// VScript (.nut) filename
+	ivScriptList,			// Space-separated list of VScript (.nut) filenames
 
 	ivMax					// count of types
 };
@@ -92,6 +94,10 @@ class GDinputvariable
 
 		inline GDIV_TYPE GetType() { return m_eType; }
 		const char *GetTypeText(void);
+
+#ifdef MAPBASE
+		inline void ForceSetType( GDIV_TYPE newType ) { m_eType = newType; }
+#endif
 		
 		inline void GetDefault(int *pnStore)
 		{ 

@@ -130,6 +130,12 @@ static void *GetICVar()
 }
 EXPOSE_INTERFACE_FN( GetICVar, ICVar, CVAR_INTERFACE_VERSION );
 
+static void *GetShaderLibFileSystem()
+{
+	return g_pFullFileSystem;
+}
+EXPOSE_INTERFACE_FN( GetShaderLibFileSystem, IFileSystem, "ShaderLibFileSystem001" );
+
 //-----------------------------------------------------------------------------
 // Accessor to get at the material system
 //-----------------------------------------------------------------------------
@@ -1775,8 +1781,8 @@ static ConVar mat_depthbias_normal( "mat_depthbias_normal", "0.0f", FCVAR_CHEAT 
 static ConVar mat_slopescaledepthbias_decal( "mat_slopescaledepthbias_decal", "-0.5", FCVAR_CHEAT );		// Reciprocals of these biases sent to API
 static ConVar mat_depthbias_decal(	"mat_depthbias_decal", "-262144", FCVAR_CHEAT | FCVAR_ALLOWED_IN_COMPETITIVE );						//
 
-static ConVar mat_slopescaledepthbias_shadowmap( "mat_slopescaledepthbias_shadowmap", "16", FCVAR_CHEAT );
-static ConVar mat_depthbias_shadowmap(	"mat_depthbias_shadowmap", "0.0005", FCVAR_CHEAT  );
+static ConVar mat_slopescaledepthbias_shadowmap( "mat_slopescaledepthbias_shadowmap", "2.0", FCVAR_CHEAT );
+static ConVar mat_depthbias_shadowmap(	"mat_depthbias_shadowmap", "0.00001", FCVAR_CHEAT  );
 
 static ConVar mat_monitorgamma(		"mat_monitorgamma", "2.2", FCVAR_ARCHIVE, "monitor gamma (typically 2.2 for CRT and 1.7 for LCD)", true, 1.6f, true, 2.6f  );
 static ConVar mat_monitorgamma_tv_range_min( "mat_monitorgamma_tv_range_min", "16" );
@@ -1816,7 +1822,7 @@ static ConVar mat_fastspecular(		"mat_fastspecular", "1", 0, "Enable/Disable spe
 static ConVar mat_fastnobump(		"mat_fastnobump", "0", FCVAR_CHEAT ); // Binds 1-texel normal map for quick internal testing
 
 // These are not controlled by the material system, but are limited by settings in the material system
-static ConVar r_shadowrendertotexture(		"r_shadowrendertotexture", "0", FCVAR_ARCHIVE );
+static ConVar r_shadowrendertotexture(		"r_shadowrendertotexture", "1", FCVAR_ARCHIVE );
 static ConVar r_flashlightdepthtexture(		"r_flashlightdepthtexture", "1" );
 #ifndef _X360
 static ConVar r_waterforceexpensive(		"r_waterforceexpensive", "0", FCVAR_ARCHIVE );
@@ -2017,7 +2023,10 @@ static const char *pConvarsAllowedInDXSupport[]={
 	"snd_spatialize_roundrobin",
 	"snd_cull_duplicates",
 	"cl_particle_retire_cost",
-	"mat_phong"
+	"mat_phong",
+	"r_bicubic_lightmap",
+	"r_lightmap_bicubic",
+	"r_lod"
 };
 
 //-----------------------------------------------------------------------------

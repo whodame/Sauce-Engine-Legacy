@@ -69,7 +69,7 @@ ConVar vr_render_hud_in_world( "vr_render_hud_in_world", "1" );
 ConVar vr_hud_max_fov( "vr_hud_max_fov", "60", FCVAR_ARCHIVE, "Max FOV of the HUD" );
 ConVar vr_hud_forward( "vr_hud_forward", "500", FCVAR_ARCHIVE, "Apparent distance of the HUD in inches" );
 ConVar vr_hud_display_ratio( "vr_hud_display_ratio", "0.95", FCVAR_ARCHIVE );
-ConVar vr_hud_never_overlay( "vr_hud_never_overlay", "0" );
+ConVar vr_hud_never_overlay( "vr_hud_never_overlay", "1" );
 
 ConVar vr_hud_axis_lock_to_world( "vr_hud_axis_lock_to_world", "0", FCVAR_ARCHIVE, "Bitfield - locks HUD axes to the world - 0=pitch, 1=yaw, 2=roll" );
 
@@ -87,7 +87,7 @@ ConVar vr_zoom_scope_scale ( "vr_zoom_scope_scale", "6.0", 0, "Something to do w
 ConVar vr_viewmodel_offset_forward( "vr_viewmodel_offset_forward", "-8", 0 );
 ConVar vr_viewmodel_offset_forward_large( "vr_viewmodel_offset_forward_large", "-15", 0 );
 
-ConVar vr_force_windowed ( "vr_force_windowed", "0", FCVAR_ARCHIVE );
+ConVar vr_force_windowed ( "vr_force_windowed", "1", FCVAR_ARCHIVE );
 
 ConVar vr_first_person_uses_world_model ( "vr_first_person_uses_world_model", "1", 0, "Causes the third person model to be drawn instead of the view model" );
 
@@ -260,6 +260,8 @@ CClientVirtualReality::CClientVirtualReality()
 
 	m_rtLastMotionSample = 0;
 	m_bMotionUpdated = false;
+	m_nNonVRQueueMode = -1;
+	m_nNonVRVSync = 0;
 
 #if defined( USE_SDL )
     m_nNonVRSDLDisplayIndex = 0;
@@ -412,11 +414,14 @@ void CClientVirtualReality::DrawMainMenu()
 	// render both eyes
 	for( int nView = STEREO_EYE_LEFT; nView <= STEREO_EYE_RIGHT; nView++ )
 	{
+		ITexture *pColor = g_pSourceVR->GetRenderTarget( (ISourceVirtualReality::VREye)(nView-1), ISourceVirtualReality::RT_Color );
+		ITexture *pDepth = g_pSourceVR->GetRenderTarget( (ISourceVirtualReality::VREye)(nView-1), ISourceVirtualReality::RT_Depth );
+		if ( !pColor )
+			return;
+
 		CMatRenderContextPtr pRenderContext( materials );
 		PIXEvent pixEvent( pRenderContext, nView == STEREO_EYE_LEFT ? "left eye" : "right eye" );
 
-		ITexture *pColor = g_pSourceVR->GetRenderTarget( (ISourceVirtualReality::VREye)(nView-1), ISourceVirtualReality::RT_Color );
-		ITexture *pDepth = g_pSourceVR->GetRenderTarget( (ISourceVirtualReality::VREye)(nView-1), ISourceVirtualReality::RT_Depth );
 		render->Push3DView( viewEye[nView], VIEW_CLEAR_DEPTH|VIEW_CLEAR_COLOR, pColor, NULL, pDepth );
 		RenderHUDQuad( false,  false );
 		render->PopView( NULL );
@@ -1364,32 +1369,12 @@ void CClientVirtualReality::Activate()
 	if( !g_pSourceVR )
 		return;
 
-	// These checks don't apply if we're in VR mode because Steam said so.
-	if ( !ShouldForceVRActive() )
+	// Modern OpenVR / SteamVR Direct Mode submits offscreen textures directly to the
+	// compositor without requiring a separate Windows Extended-Mode display adapter.
+	if ( !g_pSourceVR->IsHmdConnected() )
 	{
-		// see if VR mode is even enabled
-		if ( materials->GetCurrentConfigForVideoCard().m_nVRModeAdapter == -1 )
-		{
-			Warning( "Enable VR mode in the video options before trying to use it.\n" );
-			return;
-		}
-
-		// See if we have an actual adapter
-		int32 nVRModeAdapter = g_pSourceVR->GetVRModeAdapter();
-		if ( nVRModeAdapter == -1 )
-		{
-			Warning( "Unable to get VRMode adapter from OpenVR. VR mode cannot be enabled. Try restarting and then enabling VR again.\n" );
-			return;
-		}
-
-		// we can only activate if we've got a VR device
-		if ( materials->GetCurrentConfigForVideoCard().m_nVRModeAdapter != nVRModeAdapter )
-		{
-			Warning( "VR Mode expects adapter %d which is different from %d which we are currently using. Try restarting and enabling VR mode again.\n",
-				nVRModeAdapter, materials->GetCurrentConfigForVideoCard().m_nVRModeAdapter );
-			engine->ExecuteClientCmd( "mat_enable_vrmode 0\n" );
-			return;
-		}
+		Warning( "No VR headset detected. Make sure SteamVR is running and your HMD is connected.\n" );
+		return;
 	}
 
 
@@ -1400,6 +1385,29 @@ void CClientVirtualReality::Activate()
 	// remember where we were
 	m_bNonVRWindowed = g_pMaterialSystem->GetCurrentConfigForVideoCard().Windowed();
 	vgui::surface()->GetScreenSize( m_nNonVRWidth, m_nNonVRHeight );
+	{
+		// Single-threaded material system is required so D3D9Ex->D3D11 OpenVR bridge
+		// never races or deadlocks against the queued render thread.
+		ConVarRef mat_queue_mode( "mat_queue_mode" );
+		if ( mat_queue_mode.IsValid() )
+		{
+			m_nNonVRQueueMode = mat_queue_mode.GetInt();
+			if ( m_nNonVRQueueMode != 0 )
+			{
+				mat_queue_mode.SetValue( 0 );
+			}
+		}
+		// Disable monitor VSync in VR so a 60Hz desktop never throttles a 90/120Hz HMD
+		ConVarRef mat_vsync( "mat_vsync" );
+		if ( mat_vsync.IsValid() )
+		{
+			m_nNonVRVSync = mat_vsync.GetInt();
+			if ( m_nNonVRVSync != 0 )
+			{
+				mat_vsync.SetValue( 0 );
+			}
+		}
+	}
 #if defined( USE_SDL )
     static ConVarRef sdl_displayindex( "sdl_displayindex" );
     m_nNonVRSDLDisplayIndex = sdl_displayindex.GetInt();
@@ -1411,13 +1419,14 @@ void CClientVirtualReality::Activate()
 		return;
 	}
 
-	// general all-game stuff
-	engine->ExecuteClientCmd( "mat_reset_rendertargets\n" );
+	// Queue render-target allocation safely for the start of the next frame
+	// (never run Begin/EndRenderTargetAllocation synchronously inside a VGUI button click!)
+	engine->ClientCmd_Unrestricted( "mat_reset_rendertargets\n" );
 
 	// game specific VR config
 	CUtlString sCmd;
 	sCmd.Format( "exec sourcevr_%s.cfg\n", COM_GetModDirectory() );
-	engine->ExecuteClientCmd( sCmd.Get() );
+	engine->ClientCmd_Unrestricted( sCmd.Get() );
 
     vgui::surface()->SetSoftwareCursor( true );
 
@@ -1425,9 +1434,6 @@ void CClientVirtualReality::Activate()
 	ConVarRef m_rawinput( "m_rawinput" );
     m_bNonVRRawInput = m_rawinput.GetBool();
     m_rawinput.SetValue( 1 );
-
-	ConVarRef mat_vsync( "mat_vsync" );
-	mat_vsync.SetValue( 0 );
 #endif
 
 	g_pMatSystemSurface->ForceScreenSizeOverride(true, 640, 480 );
@@ -1438,13 +1444,21 @@ void CClientVirtualReality::Activate()
 
 	vgui::ivgui()->SetVRMode( true );
 
-	// we can skip this extra mode change if we've always been in VR mode
-	if ( !ShouldForceVRActive() )
+	// In SteamVR Direct Mode, ensure the desktop window is NOT in exclusive fullscreen
+	// (exclusive D3D9 fullscreen can lock Monitor 1 and deadlock D3D11 OpenVR compositor).
+	if ( !m_bNonVRWindowed )
+	{
+		int nWinW = ( m_nNonVRWidth >= 640 ) ? m_nNonVRWidth : 1280;
+		int nWinH = ( m_nNonVRHeight >= 480 ) ? m_nNonVRHeight : 720;
+		char szCmd[256];
+		Q_snprintf( szCmd, sizeof(szCmd), "mat_setvideomode %i %i 1\n", nWinW, nWinH );
+		engine->ClientCmd_Unrestricted( szCmd );
+	}
+	else if ( !ShouldForceVRActive() )
 	{
 		VRRect_t rect;
-		if ( g_pSourceVR->GetDisplayBounds( &rect ) )
+		if ( g_pSourceVR->GetDisplayBounds( &rect ) && rect.nWidth >= 320 && rect.nHeight >= 240 )
 		{
-
 			// set mode
 			char szCmd[256];
 			Q_snprintf( szCmd, sizeof(szCmd), "mat_setvideomode %i %i %i\n", rect.nWidth, rect.nHeight, vr_force_windowed.GetBool() ? 1 : 0 );
@@ -1461,6 +1475,19 @@ void CClientVirtualReality::Deactivate()
 		return;
 
 	g_pSourceVR->Deactivate();
+
+	{
+		ConVarRef mat_queue_mode( "mat_queue_mode" );
+		if ( mat_queue_mode.IsValid() )
+		{
+			mat_queue_mode.SetValue( m_nNonVRQueueMode );
+		}
+		ConVarRef mat_vsync( "mat_vsync" );
+		if ( mat_vsync.IsValid() )
+		{
+			mat_vsync.SetValue( m_nNonVRVSync );
+		}
+	}
 
 	g_pMatSystemSurface->ForceScreenSizeOverride(false, 0, 0 );
 	g_pMaterialSystem->GetRenderContext()->Viewport( 0, 0, m_nNonVRWidth, m_nNonVRHeight );
@@ -1495,7 +1522,7 @@ void CClientVirtualReality::Deactivate()
 	int viewWidth, viewHeight;
 	vgui::surface()->GetScreenSize( viewWidth, viewHeight );
 
-	engine->ExecuteClientCmd( "mat_reset_rendertargets\n" );
+	engine->ClientCmd_Unrestricted( "mat_reset_rendertargets\n" );
 
 	// set mode
 	char szCmd[ 256 ];

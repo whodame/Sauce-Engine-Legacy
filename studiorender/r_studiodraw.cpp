@@ -2355,7 +2355,7 @@ int CStudioRender::R_StudioDrawStaticMesh( IMatRenderContext *pRenderContext, ms
 	}
 
 	// Draw it baby
-	if ( pColorMeshes && ( pGroup->m_ColorMeshID != -1 ) )
+	if ( pColorMeshes && ( pGroup->m_ColorMeshID != -1 ) && !m_pRC->m_Config.bWireframe )
 	{
 		// draw using specified color mesh
 		numTrianglesRendered = R_StudioDrawGroupHWSkin( pRenderContext, pGroup, pGroup->m_pMesh, &(pColorMeshes[pGroup->m_ColorMeshID]) );
@@ -2790,7 +2790,7 @@ int CStudioRender::R_StudioDrawMesh( IMatRenderContext *pRenderContext, mstudiom
 		bool bShouldHardwareSkin = bIsHardwareSkinnedData && ( !bIsFlexed || bFlexStatic ) && 
 			( lighting != LIGHTING_SOFTWARE );
 
-		if ( bShouldHardwareSkin && !m_pRC->m_Config.bDrawNormals && !m_pRC->m_Config.bDrawTangentFrame && !m_pRC->m_Config.bWireframe )
+		if ( bShouldHardwareSkin && !m_pRC->m_Config.bDrawNormals && !m_pRC->m_Config.bDrawTangentFrame && ( !m_pRC->m_Config.bWireframe || g_pMaterialSystemHardwareConfig->GetDXSupportLevel() >= 90 ) )
 		{
 			if ( !m_pRC->m_Config.bNoHardware )
 			{

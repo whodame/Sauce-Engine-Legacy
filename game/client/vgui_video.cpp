@@ -22,9 +22,23 @@ VideoPanel::VideoPanel( unsigned int nXPos, unsigned int nYPos, unsigned int nHe
 	m_VideoMaterial( NULL ),
 	m_nPlaybackWidth( 0 ),
 	m_nPlaybackHeight( 0 ),
-	m_bAllowAlternateMedia( allowAlternateMedia )
+	m_bLooping( false ),
+#ifdef MAPBASE
+	m_flFadeIn( 0.0f ),
+	m_flFadeOut( 0.0f ),
+	m_bMuted( false ),
+#endif
+	m_bStopAllSounds( true ),
+	m_bAllowInterruption( true ),
+	m_bAllowAlternateMedia( allowAlternateMedia ),
+	m_bStarted( false )
 {
+#ifdef MAPBASE
+	vgui::VPANEL pParent = enginevgui->GetPanel( PANEL_ROOT );
+#else
 	vgui::VPANEL pParent = enginevgui->GetPanel( PANEL_GAMEUIDLL );
+#endif
+
 	SetParent( pParent );
 	SetVisible( false );
 	
@@ -100,6 +114,20 @@ bool VideoPanel::BeginPlayback( const char *pFilename )
 	
 	if ( m_VideoMaterial == NULL )
 		return false;
+
+	if ( m_bLooping )
+	{
+		m_VideoMaterial->SetLooping( true );
+	}
+
+#ifdef MAPBASE
+	if ( m_bMuted )
+	{
+		m_VideoMaterial->SetMuted( true );
+	}
+#endif
+
+	m_bStarted = true;
 
 	// We want to be the sole audio source
 	// FIXME: This may not always be true!
@@ -242,6 +270,27 @@ void VideoPanel::Paint( void )
 	if ( m_VideoMaterial == NULL )
 		return;
 
+	float alpha = ((float)GetFgColor()[3]/255.0f);
+#ifdef MAPBASE
+	if (m_flFadeIn != 0.0f || m_flFadeOut != 0.0f)
+	{
+		// GetCurrentVideoTime() and GetVideoDuration() are borked
+		float flFrameCount = m_VideoMaterial->GetFrameCount();
+		float flEnd = flFrameCount / m_VideoMaterial->GetVideoFrameRate().GetFPS();
+		float flTime = ((float)(m_VideoMaterial->GetCurrentFrame()) / flFrameCount) * flEnd;
+		float flFadeOutDelta = (flEnd - m_flFadeOut);
+
+		if (flTime <= m_flFadeIn)
+		{
+			alpha = (flTime / m_flFadeIn);
+		}
+		else if (flTime >= flFadeOutDelta)
+		{
+			alpha = (1.0f - ((flTime - flFadeOutDelta) / m_flFadeOut));
+		}
+	}
+#endif
+
 	if ( m_VideoMaterial->Update() == false )
 	{
 		// Issue a close command
@@ -262,6 +311,10 @@ void VideoPanel::Paint( void )
 
 	// Draw the polys to draw this out
 	CMatRenderContextPtr pRenderContext( materials );
+
+#ifdef MAPBASE
+	pRenderContext->ClearColor4ub( 255, 255, 255, alpha * 255.0f );
+#endif
 	
 	pRenderContext->MatrixMode( MATERIAL_VIEW );
 	pRenderContext->PushMatrix();
@@ -300,8 +353,6 @@ void VideoPanel::Paint( void )
 	flLeftX = FLerp( -1, 1, 0, vw, flLeftX );
 	flTopY = FLerp( 1, -1, 0, vh ,flTopY );
 	flBottomY = FLerp( 1, -1, 0, vh, flBottomY );
-
-	float alpha = ((float)GetFgColor()[3]/255.0f);
 
 	for ( int corner=0; corner<4; corner++ )
 	{

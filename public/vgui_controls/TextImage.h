@@ -107,6 +107,7 @@ public:
 
 	const wchar_t *GetEllipsesPosition( void ) const { return m_pwszEllipsesPosition; }
 	bool IsWrapping() const { return m_LineBreaks.Count() != 0; }
+	void GetNewlinePositions( CUtlVector<int> *pOutCoords, bool bIgnoreEmptyLines = true );
 
 protected:
 	// truncate the _text string to fit into the draw width

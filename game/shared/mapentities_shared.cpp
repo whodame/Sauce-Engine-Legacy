@@ -153,8 +153,14 @@ skipwhite:
 		data++;
 		while ( len < MAPKEY_MAXLENGTH )
 		{
-			c = *data++;
-			if (c=='\"' || !c)
+			c = *data;
+			if ( !c )
+			{
+				newToken[len] = 0;
+				return data;
+			}
+			data++;
+			if ( c == '\"' )
 			{
 				newToken[len] = 0;
 				return data;
@@ -168,10 +174,21 @@ skipwhite:
 			len--;
 			newToken[len] = 0;
 		}
+
+		// Consume remainder of overlong quoted token without overflowing newToken
+		while ( *data && *data != '\"' )
+		{
+			data++;
+		}
+		if ( *data == '\"' )
+		{
+			data++;
+		}
+		return data;
 	}
 
 // parse single characters
-	if ( s_BraceCharacters[c]/*c=='{' || c=='}'|| c==')'|| c=='(' || c=='\''*/ )
+	if ( s_BraceCharacters[(unsigned char)c]/*c=='{' || c=='}'|| c==')'|| c=='(' || c=='\''*/ )
 	{
 		newToken[len] = c;
 		len++;
@@ -186,7 +203,7 @@ skipwhite:
 		data++;
 		len++;
 		c = *data;
-		if ( s_BraceCharacters[c] /*c=='{' || c=='}'|| c==')'|| c=='(' || c=='\''*/ )
+		if ( s_BraceCharacters[(unsigned char)c] /*c=='{' || c=='}'|| c==')'|| c=='(' || c=='\''*/ )
 			break;
 
 		if ( len >= MAPKEY_MAXLENGTH )

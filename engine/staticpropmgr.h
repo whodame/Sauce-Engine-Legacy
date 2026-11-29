@@ -23,6 +23,7 @@
 // foward declarations
 //-----------------------------------------------------------------------------
 class ICollideable;
+class CPhysCollide;
 FORWARD_DECLARE_HANDLE( LightCacheHandle_t );
 class IPooledVBAllocator;
 
@@ -69,6 +70,9 @@ public:
 	virtual int GetStaticPropIndex( IHandleEntity *pHandleEntity ) const = 0;
 
 	virtual bool PropHasBakedLightingDisabled( IHandleEntity *pHandleEntity) const = 0;
+
+	// Returns the (potentially uniformly-scaled) VPhysics collide for a static prop, or NULL if not a static prop / no collide.
+	virtual CPhysCollide *GetStaticPropCollide( IHandleEntity *pHandleEntity ) = 0;
 };
 
 

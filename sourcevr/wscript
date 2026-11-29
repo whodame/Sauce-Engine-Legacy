@@ -14,14 +14,29 @@ def options(opt):
 def configure(conf):
 	conf.env.append_unique('DEFINES',['strncpy=use_Q_strncpy_instead',
 		'_snprintf=use_Q_snprintf_instead','SOURCEVR_DLL'])
-	conf.check_cfg(package='openvr', uselib_store='OPENVR', args=['--cflags', '--libs'], mandatory=False)
+	if conf.env.DEST_OS == 'win32' and not conf.env.GL:
+		ovr_lib = os.path.join(conf.path.abspath(), '..', 'lib', 'win32', 'amd64', 'openvr_api.lib')
+		if os.path.exists(ovr_lib):
+			conf.env.LIB_OPENVR = ['openvr_api']
+		else:
+			conf.check_cfg(package='openvr', uselib_store='OPENVR', args=['--cflags', '--libs'], mandatory=False)
+	else:
+		conf.check_cfg(package='openvr', uselib_store='OPENVR', args=['--cflags', '--libs'], mandatory=False)
 	# Under pure Wayland builds, prefer GLVND libOpenGL to avoid pulling in libGLX/libX11 via libGL.
-	if not conf.env.WAYLAND_ONLY or not conf.check(lib='OpenGL', uselib_store='GL', mandatory=False):
-		conf.check(lib='GL', uselib_store='GL', mandatory=False)
+	if conf.env.GL or conf.env.DEST_OS != 'win32':
+		if not conf.env.WAYLAND_ONLY or not conf.check(lib='OpenGL', uselib_store='GL', mandatory=False):
+			conf.check(lib='GL', uselib_store='GL', mandatory=False)
 
 def build(bld):
 	if not bld.env.LIB_OPENVR:
-		return
+		if bld.env.DEST_OS == 'win32' and not bld.env.GL:
+			ovr_lib = os.path.join(bld.path.abspath(), '..', 'lib', 'win32', 'amd64', 'openvr_api.lib')
+			if os.path.exists(ovr_lib):
+				bld.env.LIB_OPENVR = ['openvr_api']
+			else:
+				return
+		else:
+			return
 	source = [
 		 "sourcevirtualreality.cpp"
 	]
@@ -35,7 +50,9 @@ def build(bld):
 
 	defines = []
 
-	libs = ['tier0','tier1','tier2', 'tier3','vstdlib','mathlib','OPENVR', 'GL']
+	libs = ['tier0','tier1','tier2', 'tier3','vstdlib','mathlib','OPENVR']
+	if bld.env.GL or bld.env.DEST_OS != 'win32':
+		libs.append('GL')
 
 	install_path = bld.env.LIBDIR
 

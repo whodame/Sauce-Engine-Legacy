@@ -707,7 +707,7 @@ bool KeyValues::LoadFromFile( IBaseFileSystem *filesystem, const char *resourceN
 
 	// load file into a null-terminated buffer
 	int fileSize = filesystem->Size( f );
-	unsigned bufSize = ((IFileSystem *)filesystem)->GetOptimalReadSize( f, fileSize + 2 );
+	unsigned bufSize = ((IFileSystem *)filesystem)->GetOptimalReadSize( f, fileSize + 4 );
 
 	char *buffer = (char*)((IFileSystem *)filesystem)->AllocOptimalReadBuffer( f, bufSize );
 	Assert( buffer );
@@ -721,6 +721,7 @@ bool KeyValues::LoadFromFile( IBaseFileSystem *filesystem, const char *resourceN
 	{
 		buffer[fileSize] = 0; // null terminate file as EOF
 		buffer[fileSize+1] = 0; // double NULL terminating in case this is a unicode file
+		buffer[fileSize+2] = 0; // ensure aligned 16-bit NULL terminator even for odd fileSize
 		bRetOK = LoadFromBuffer( resourceName, buffer, filesystem );
 	}
 	
@@ -2393,13 +2394,19 @@ bool KeyValues::LoadFromBuffer( char const *resourceName, const char *pBuffer, I
 	int nLen = Q_strlen( pBuffer );
 	CUtlBuffer buf( pBuffer, nLen, CUtlBuffer::READ_ONLY | CUtlBuffer::TEXT_BUFFER );
 
-	// Translate Unicode files into UTF-8 before proceeding
+	// Translate Unicode (UTF-16LE BOM) files into UTF-8 before proceeding.
+	// Use Q_UTF16ToUTF8 (uchar16*) instead of V_UnicodeToUTF8 (wchar_t*) so 32-bit/64-bit Linux/BSD/OSX
+	// (where sizeof(wchar_t) == 4) do not misinterpret UTF-16LE as UTF-32 or read past the buffer,
+	// and allocate with malloc() to match CUtlMemory::Purge() free().
 	if ( nLen > 2 && (uint8)pBuffer[0] == 0xFF && (uint8)pBuffer[1] == 0xFE )
 	{
-		int nUTF8Len = V_UnicodeToUTF8( (wchar_t*)(pBuffer+2), NULL, 0 );
-		char *pUTF8Buf = new char[nUTF8Len];
-		V_UnicodeToUTF8( (wchar_t*)(pBuffer+2), pUTF8Buf, nUTF8Len );
-		buf.AssumeMemory( pUTF8Buf, nUTF8Len, nUTF8Len, CUtlBuffer::READ_ONLY | CUtlBuffer::TEXT_BUFFER );
+		int nUTF8Len = Q_UTF16ToUTF8( (const uchar16 *)(pBuffer + 2), NULL, 0 );
+		char *pUTF8Buf = (char *)malloc( nUTF8Len );
+		if ( pUTF8Buf )
+		{
+			Q_UTF16ToUTF8( (const uchar16 *)(pBuffer + 2), pUTF8Buf, nUTF8Len );
+			buf.AssumeMemory( pUTF8Buf, nUTF8Len, nUTF8Len, CUtlBuffer::READ_ONLY | CUtlBuffer::TEXT_BUFFER );
+		}
 	}
 
 	bool retVal = LoadFromBuffer( resourceName, buf, pFileSystem, pPathID );
@@ -2430,6 +2437,10 @@ void KeyValues::RecursiveLoadFromBuffer( char const *resourceName, CUtlBuffer &b
 	// We maintain the pointer to the last child here, so we don't have to re-locate
 	// it each time we append the next subkey, which causes O(N^2) time
 	KeyValues *pLastChild = FindLastSubKey();;
+	// ReadToken stores its result in s_pTokenBuf. Preserve ordinary lookahead
+	// tokens for the next iteration instead of reading them twice.
+	bool bHasPendingToken = false;
+	bool bPendingTokenWasQuoted = false;
 
 	// Keep parsing until we hit the closing brace which terminates this block, or a parse error
 	while ( 1 )
@@ -2437,7 +2448,18 @@ void KeyValues::RecursiveLoadFromBuffer( char const *resourceName, CUtlBuffer &b
 		bool bAccepted = true;
 
 		// get the key name
-		const char * name = ReadToken( buf, wasQuoted, wasConditional );
+		const char *name;
+		if ( bHasPendingToken )
+		{
+			name = s_pTokenBuf;
+			wasQuoted = bPendingTokenWasQuoted;
+			wasConditional = false;
+			bHasPendingToken = false;
+		}
+		else
+		{
+			name = ReadToken( buf, wasQuoted, wasConditional );
+		}
 
 		if ( !name )	// EOF stop reading
 		{
@@ -2511,9 +2533,10 @@ void KeyValues::RecursiveLoadFromBuffer( char const *resourceName, CUtlBuffer &b
 			char* pFEnd;	// pos where float scan ended
 			const char* pSEnd = value + len ; // pos where token ends
 
-			int ival = strtol( value, &pIEnd, 10 );
+			long lval = strtol( value, &pIEnd, 10 );
+			int ival = (int)lval;
 			float fval = (float)strtod( value, &pFEnd );
-			bool bOverflow = ( ival == LONG_MAX || ival == LONG_MIN ) && errno == ERANGE;
+			bool bOverflow = ( lval != ival ) || ( ( lval == LONG_MAX || lval == LONG_MIN ) && errno == ERANGE );
 #ifdef POSIX
 			// strtod supports hex representation in strings under posix but we DON'T
 			// want that support in keyvalues, so undo it here if needed
@@ -2569,15 +2592,15 @@ void KeyValues::RecursiveLoadFromBuffer( char const *resourceName, CUtlBuffer &b
 			}
 
 			// Look ahead one token for a conditional tag
-			int prevPos = buf.TellGet();
 			const char *peek = ReadToken( buf, wasQuoted, wasConditional );
 			if ( wasConditional )
 			{
 				bAccepted = !m_bEvaluateConditionals || EvaluateConditional( peek );
 			}
-			else
+			else if ( peek )
 			{
-				buf.SeekGet( CUtlBuffer::SEEK_HEAD, prevPos );
+				bPendingTokenWasQuoted = wasQuoted;
+				bHasPendingToken = true;
 			}
 		}
 

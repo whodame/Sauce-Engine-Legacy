@@ -539,7 +539,26 @@ bool CBasePlayerAnimState::CanThePlayerMove()
 void CBasePlayerAnimState::ComputePlaybackRate()
 {
 	VPROF( "CBasePlayerAnimState::ComputePlaybackRate" );
+#ifdef MAPBASE
+	if ( m_AnimConfig.m_LegAnimType == LEGANIM_9WAY )
+	{
+		// If the movement would be greater than the pose range, set playback rate anyway
+		if ( abs(m_vLastMovePose.x) > 1.0f || abs(m_vLastMovePose.y) > 1.0f )
+		{
+			bool bIsMoving;
+			float flRate = CalcMovementPlaybackRate( &bIsMoving );
+			if ( bIsMoving )
+				GetOuter()->SetPlaybackRate( flRate );
+			else
+				GetOuter()->SetPlaybackRate( 1 );
+		}
+		else
+			GetOuter()->SetPlaybackRate( 1 );
+	}
+	else // Allow LEGANIM_8WAY to change playback rate
+#else
 	if ( m_AnimConfig.m_LegAnimType != LEGANIM_9WAY && m_AnimConfig.m_LegAnimType != LEGANIM_8WAY )
+#endif
 	{
 		// When using a 9-way blend, playback rate is always 1 and we just scale the pose params
 		// to speed up or slow down the animation.
@@ -635,9 +654,11 @@ void CBasePlayerAnimState::ComputePoseParam_MoveYaw( CStudioHdr *pStudioHdr )
 	
 	if ( m_AnimConfig.m_LegAnimType == LEGANIM_9WAY )
 	{
+#ifndef MAPBASE // This causes problems with entities that rely on the player having a pitch (TODO: gate behind virtual function?)
 #ifndef CLIENT_DLL
 		//Adrian: Make the model's angle match the legs so the hitboxes match on both sides.
 		GetOuter()->SetLocalAngles( QAngle( 0, m_flCurrentFeetYaw, 0 ) );
+#endif
 #endif
 
 		int iMoveX = GetOuter()->LookupPoseParameter( pStudioHdr, "move_x" );
@@ -923,6 +944,15 @@ void CBasePlayerAnimState::GetOuterAbsVelocity( Vector& vel ) const
 #else
 	vel = GetOuter()->GetAbsVelocity();
 #endif
+
+#ifdef MAPBASE
+	if (GetOuter()->IsPlayer())
+	{
+		CBasePlayer *pPlayer = ToBasePlayer( GetOuter() );
+		if (pPlayer->GetLaggedMovementValue() != 1.0f)
+			vel *= pPlayer->GetLaggedMovementValue();
+	}
+#endif
 }
 
 
@@ -1005,9 +1035,15 @@ void CBasePlayerAnimState::DebugShowAnimState( int iStartLine )
 			(float)pLayer->m_flWeight );
 	}
 
+#ifdef MAPBASE
+	for ( int i=0; i < m_pOuter->GetNumAnimOverlays(); i++ )
+	{
+		CAnimationLayer *pLayer = m_pOuter->GetAnimOverlay( i );
+#else
 	for ( int i=0; i < m_pOuter->GetNumAnimOverlays()-1; i++ )
 	{
 		CAnimationLayer *pLayer = m_pOuter->GetAnimOverlay( AIMSEQUENCE_LAYER + i );
+#endif
 #ifdef CLIENT_DLL
 		AnimStatePrintf( iLine++, "%s(%d), weight: %.2f, cycle: %.2f, order (%d), aim (%d)", 
 			!pLayer->IsActive() ? "-- ": (pLayer->m_nSequence == 0 ? "-- " : GetSequenceName( m_pOuter->GetModelPtr(), pLayer->m_nSequence ) ), 

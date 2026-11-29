@@ -87,6 +87,9 @@ public:
 	// Does it have a color mesh?
 	virtual bool HasColorMesh() const = 0;
 
+	// Does the color mesh store 3-basis (12-byte) CS:GO directional static prop lighting?
+	virtual bool HasColorMesh3Basis() const { return false; }
+
 	// Am I using morph data?
 	virtual bool IsUsingMorphData() const = 0;
 

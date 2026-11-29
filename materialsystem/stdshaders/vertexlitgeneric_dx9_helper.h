@@ -131,6 +131,17 @@ struct VertexLitGeneric_DX9_Vars_t
 
 	int m_nTintReplacesBaseColor;
 
+	// CS:GO / newer Source branch prop shader extensions
+	int m_nEnvmapLightScale;
+	int m_nEnvmapLightScaleMinMax;
+	int m_nEnvmapFresnelMinMaxExp;
+	int m_nPhongDisableHalfLambert;
+	int m_nDecalTexture;
+	int m_nDecalBlendMode;
+	int m_nTintMaskTexture;
+	int m_nEnvmapMaskInTintMaskTexture;
+	int m_nAmbientOcclusion;
+
 };
 
 void InitParamsVertexLitGeneric_DX9( CBaseVSShader *pShader, IMaterialVar** params, const char *pMaterialName, bool bVertexLitGeneric, VertexLitGeneric_DX9_Vars_t &info );

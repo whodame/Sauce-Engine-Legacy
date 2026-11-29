@@ -36,6 +36,15 @@ struct VRRect_t
 	int32 nHeight;
 };
 
+struct VRControllerInput_t
+{
+	float flMoveX;      // Left stick X (-1..1, strafe)
+	float flMoveY;      // Left stick Y (-1..1, forward/back)
+	float flTurnX;      // Right stick X (-1..1, yaw turn)
+	float flRightAxisY; // Right stick Y (-1..1)
+	uint32 nButtons;    // 1=Attack, 2=Attack2, 4=Use, 8=Jump, 16=Duck, 32=Reload, 64=Sprint
+};
+
 
 // NOTE NOTE NOTE!!!!  If you up this, grep for "NEW_INTERFACE" to see if there is anything
 // waiting to be enabled during an interface revision.
@@ -153,6 +162,7 @@ public:
 	
 	virtual bool ShouldForceVRMode() = 0;
 	virtual void SetShouldForceVRMode() = 0;
+	virtual bool GetControllerInput( VRControllerInput_t *pOut ) = 0;
 
 };
 

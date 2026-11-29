@@ -31,6 +31,13 @@ ConVar cl_npc_speedmod_outtime( "cl_npc_speedmod_outtime", "1.5", FCVAR_CLIENTDL
 IMPLEMENT_CLIENTCLASS_DT(C_BaseHLPlayer, DT_HL2_Player, CHL2_Player)
 	RecvPropDataTable( RECVINFO_DT(m_HL2Local),0, &REFERENCE_RECV_TABLE(DT_HL2Local) ),
 	RecvPropBool( RECVINFO( m_fIsSprinting ) ),
+#ifdef MAPBASE
+	RecvPropInt( RECVINFO( m_nProtagonistIndex ) ),
+#endif
+#ifdef SP_ANIM_STATE
+	RecvPropFloat( RECVINFO( m_flAnimRenderYaw ) ),
+	RecvPropFloat( RECVINFO( m_flAnimRenderZ ) ),
+#endif
 END_RECV_TABLE()
 
 BEGIN_PREDICTION_DATA( C_BaseHLPlayer )
@@ -66,6 +73,13 @@ C_BaseHLPlayer::C_BaseHLPlayer()
 	m_flZoomRate		= 0.0f;
 	m_flZoomStartTime	= 0.0f;
 	m_flSpeedMod		= cl_forwardspeed.GetFloat();
+
+#ifdef MAPBASE
+	ConVarRef scissor("r_flashlightscissor");
+	scissor.SetValue("0");
+
+	m_nProtagonistIndex = -1;
+#endif
 }
 
 //-----------------------------------------------------------------------------
@@ -644,6 +658,73 @@ bool C_BaseHLPlayer::CreateMove( float flInputSampleTime, CUserCmd *pCmd )
 void C_BaseHLPlayer::BuildTransformations( CStudioHdr *hdr, Vector *pos, Quaternion q[], const matrix3x4_t& cameraTransform, int boneMask, CBoneBitList &boneComputed )
 {
 	BaseClass::BuildTransformations( hdr, pos, q, cameraTransform, boneMask, boneComputed );
+/*#ifdef MAPBASE
+	// BuildFirstPersonMeathookTransformations is used prior to this when drawing legs
+	if (!DrawingLegs() || !InPerspectiveView() || !InFirstPersonView())
+#endif*/
 	BuildFirstPersonMeathookTransformations( hdr, pos, q, cameraTransform, boneMask, boneComputed, "ValveBiped.Bip01_Head1" );
 }
+
+#ifdef SP_ANIM_STATE
+//-----------------------------------------------------------------------------
+// Purpose: 
+//-----------------------------------------------------------------------------
+const Vector &C_BaseHLPlayer::GetRenderOrigin()
+{
+	if ( m_flAnimRenderZ != 0.0f )
+	{
+		static Vector vecRender;
+		vecRender = BaseClass::GetRenderOrigin();
+		vecRender.z += m_flAnimRenderZ;
+		return vecRender;
+	}
+
+	return BaseClass::GetRenderOrigin();
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: 
+//-----------------------------------------------------------------------------
+const QAngle &C_BaseHLPlayer::GetRenderAngles( void )
+{
+#ifdef MAPBASE_MP
+	if ( m_pPlayerAnimState )
+	{
+		return m_pPlayerAnimState->GetRenderAngles();
+	}
+#else
+	if ( m_flAnimRenderYaw != FLT_MAX )
+	{
+		return m_angAnimRender;
+	}
+#endif
+	else
+	{
+		return BaseClass::GetRenderAngles();
+	}
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: model-change notification. Fires on dynamic load completion as well
+//-----------------------------------------------------------------------------
+CStudioHdr *C_BaseHLPlayer::OnNewModel()
+{
+	CStudioHdr *hdr = BaseClass::OnNewModel();
+
+#ifdef MAPBASE_MP
+	if ( m_pPlayerAnimState != NULL )
+	{
+		m_pPlayerAnimState->Release();
+		m_pPlayerAnimState = NULL;
+	}
+
+	if ( hdr && hdr->HaveSequenceForActivity( ACT_HL2MP_IDLE ) )
+	{
+		m_pPlayerAnimState = CreatePlayerAnimationState( this );
+	}
+#endif
+
+	return hdr;
+}
+#endif
 

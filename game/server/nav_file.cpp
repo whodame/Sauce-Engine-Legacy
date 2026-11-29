@@ -152,8 +152,24 @@ void PlaceDirectory::Load( CUtlBuffer &fileBuffer, int version )
 	unsigned short len;
 	for( int i=0; i<count; ++i )
 	{
+		if ( !fileBuffer.IsValid() )
+			break;
+
 		len = fileBuffer.GetUnsignedShort();
-		fileBuffer.Get( placeName, MIN( sizeof( placeName ), len ) );
+		int nReadLen = MIN( (int)sizeof( placeName ), (int)len );
+		if ( nReadLen > 0 )
+		{
+			fileBuffer.Get( placeName, nReadLen );
+			placeName[MIN( (int)sizeof( placeName ) - 1, nReadLen - 1 )] = '\0';
+		}
+		else
+		{
+			placeName[0] = '\0';
+		}
+		if ( len > sizeof( placeName ) )
+		{
+			fileBuffer.SeekGet( CUtlBuffer::SEEK_CURRENT, len - (int)sizeof( placeName ) );
+		}
 
 		Place place = TheNavMesh->NameToPlace( placeName );
 		if (place == UNDEFINED_PLACE)
@@ -1498,7 +1514,7 @@ NavErrorType CNavMesh::Load( void )
 	unsigned int count = fileBuffer.GetUnsignedInt();
 	unsigned int i;
 
-	if ( count == 0 )
+	if ( count == 0 || !fileBuffer.IsValid() || count > (unsigned int)fileBuffer.GetBytesRemaining() / 32 )
 	{
 		return NAV_INVALID_FILE;
 	}
@@ -1545,6 +1561,10 @@ NavErrorType CNavMesh::Load( void )
 	if (version >= 6)
 	{
 		count = fileBuffer.GetUnsignedInt();
+		if ( !fileBuffer.IsValid() || count > (unsigned int)fileBuffer.GetBytesRemaining() / 32 )
+		{
+			return NAV_INVALID_FILE;
+		}
 		m_ladders.EnsureCapacity( count );
 
 		// load the ladders
@@ -1587,10 +1607,9 @@ struct OneWayLink_t
 
 	static int Compare(const OneWayLink_t *lhs, const OneWayLink_t *rhs )
 	{
-		int result = ( lhs->destArea - rhs->destArea );
-		if ( result != 0 )
+		if ( lhs->destArea != rhs->destArea )
 		{
-			return result;
+			return ( lhs->destArea < rhs->destArea ) ? -1 : 1;
 		}
 		return ( lhs->backD - rhs->backD );
 	}

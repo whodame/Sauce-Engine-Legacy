@@ -1,0 +1,131 @@
+#! /usr/bin/env python
+# encoding: utf-8
+
+from waflib import Utils
+import os
+
+top = '.'
+PROJECT_NAME = 'lux_shaders_dx9'
+
+def options(opt):
+	return
+
+def configure(conf):
+	conf.env.append_unique('DEFINES', [
+		'STDSHADER_DX9_DLL_EXPORT',
+		'FAST_MATERIALVAR_ACCESS',
+		'GAME_SHADER_DLL',
+	])
+
+def build(bld):
+	# LUX-Shaders requires Direct3D 9 Shader Model 3.0 (native Windows D3D9 or DXVK)
+	if bld.env.GL or bld.env.DEDICATED:
+		return
+
+	source = [
+		# LUX modified ShaderLib (isolated from engine shaderlib)
+		'shaderlib/baseshader.cpp',
+		'shaderlib/shaderdll.cpp',
+		'shaderlib/shaderlib_cvar.cpp',
+		'shaderlib/ProxyShaderAPI.cpp',
+		'shaderlib/ProxyShaderShadow.cpp',
+		'shaderlib/ShaderSpew.cpp',
+		'shaderlib/VCSHotReload.cpp',
+
+		# LUX Base & Shared Helpers
+		'stdshaders/BaseVSShader.cpp',
+		'stdshaders/cpp_convars.cpp',
+		'stdshaders/cpp_floatx.cpp',
+
+		# Triplanar Shaders
+		'stdshaders/shadersource/triplanar/Triplanar_model.cpp',
+		'stdshaders/shadersource/triplanar/Triplanar_brush.cpp',
+		'stdshaders/shadersource/triplanar/Triplanar_displacement.cpp',
+
+		# DistanceAlpha Shaders
+		'stdshaders/shadersource/distancealpha/DistanceAlpha_Brush.cpp',
+		'stdshaders/shadersource/distancealpha/DistanceAlpha_Model.cpp',
+		'stdshaders/shadersource/distancealpha/DistanceAlpha_Unlit.cpp',
+
+		# Additional Renderpasses
+		'stdshaders/shadersource/renderpasses/EmissiveBlend.cpp',
+		'stdshaders/shadersource/renderpasses/Cloak.cpp',
+		'stdshaders/shadersource/renderpasses/FleshInterior.cpp',
+		'stdshaders/shadersource/renderpasses/MeshOutline.cpp',
+		'stdshaders/shadersource/renderpasses/SheenPass.cpp',
+		'stdshaders/shadersource/renderpasses/SSAODrawNormalPass.cpp',
+		'stdshaders/shadersource/renderpasses/RimLightPass.cpp',
+
+		# Core LUX Shaders
+		'stdshaders/shadersource/LightmappedGeneric.cpp',
+		'stdshaders/shadersource/LightmappedGeneric_Decal.cpp',
+		'stdshaders/shadersource/LightmappedReflective.cpp',
+		'stdshaders/shadersource/Teeth.cpp',
+		'stdshaders/shadersource/UnlitGeneric.cpp',
+		'stdshaders/shadersource/UnlitTwoTexture.cpp',
+		'stdshaders/shadersource/VertexLitGeneric.cpp',
+		'stdshaders/shadersource/WorldVertexTransition.cpp',
+		'stdshaders/shadersource/DecalModulate.cpp',
+		'stdshaders/shadersource/Cloud.cpp',
+		'stdshaders/shadersource/Water.cpp',
+		'stdshaders/shadersource/Refract.cpp',
+		'stdshaders/shadersource/EyeRefract.cpp',
+		'stdshaders/shadersource/Modulate.cpp',
+		'stdshaders/shadersource/Cable.cpp',
+		'stdshaders/shadersource/Sky_Complex.cpp',
+		'stdshaders/shadersource/Sky_Equirectangular.cpp',
+		'stdshaders/shadersource/Sky_Simple.cpp',
+		'stdshaders/shadersource/Sprite.cpp',
+		'stdshaders/shadersource/Spritecard.cpp',
+		'stdshaders/shadersource/ShatteredGlass.cpp',
+		'stdshaders/shadersource/Core.cpp',
+		'stdshaders/shadersource/CustomShader.cpp',
+		'stdshaders/shadersource/Bloom.cpp',
+		'stdshaders/shadersource/BlurFilters.cpp',
+		'stdshaders/shadersource/Screenspace_General.cpp',
+		'stdshaders/shadersource/EnginePost.cpp',
+		'stdshaders/shadersource/DebugStubs.cpp',
+		'stdshaders/shadersource/DebugTextureView.cpp',
+		'stdshaders/shadersource/DebugLuxels.cpp',
+
+		'../../public/tier0/memoverride.cpp'
+	]
+
+	# IMPORTANT: shaderlib MUST precede ../../public so LUX's modified BaseShader.h / cshader.h /
+	# ShaderDLL.h / ishadersystem.h / shaderdll_global.h take precedence over public/shaderlib/.
+	includes = [
+		'shaderlib',
+		'stdshaders',
+		'stdshaders/include',
+		'../../public',
+		'../../public/tier0',
+		'../../public/tier1',
+		'../../public/tier2',
+	] + bld.env.INCLUDES_SDL2
+
+	defines = [
+		'STDSHADER_DX9_DLL_EXPORT',
+		'FAST_MATERIALVAR_ACCESS',
+		'GAME_SHADER_DLL',
+	]
+	if bld.env.DEST_OS == 'win32' and not bld.env.GL:
+		defines += ['USE_ACTUAL_DX']
+
+	libs = ['tier0', 'tier1', 'tier2', 'mathlib', 'vstdlib']
+	if bld.env.DEST_OS == 'win32':
+		libs += ['WINMM']
+
+	install_path = bld.env.LIBDIR
+
+	bld.shlib(
+		source       = source,
+		target       = PROJECT_NAME,
+		name         = PROJECT_NAME,
+		features     = 'c cxx',
+		includes     = includes,
+		defines      = defines,
+		use          = libs,
+		install_path = install_path,
+		subsystem    = bld.env.MSVC_SUBSYSTEM,
+		idx          = bld.get_taskgen_count()
+	)

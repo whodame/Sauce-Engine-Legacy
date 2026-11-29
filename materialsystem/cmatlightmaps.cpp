@@ -485,6 +485,8 @@ void CMatLightmaps::AllocateLightmapTexture( int lightmap )
 			g_pShaderAPI->ModifyTexture( m_LightmapPageTextureHandles[lightmap] );
 			g_pShaderAPI->TexMinFilter( SHADER_TEXFILTERMODE_LINEAR );
 			g_pShaderAPI->TexMagFilter( SHADER_TEXFILTERMODE_LINEAR );
+			g_pShaderAPI->TexWrap( SHADER_TEXCOORD_S, SHADER_TEXWRAPMODE_CLAMP );
+			g_pShaderAPI->TexWrap( SHADER_TEXCOORD_T, SHADER_TEXWRAPMODE_CLAMP );
 
 			if ( !bUseDynamicTextures )
 			{
@@ -620,7 +622,7 @@ void CMatLightmaps::InitLightmapBits( int lightmap )
 			for ( int k = 0; k < width; ++k )
 			{
 #ifndef _DEBUG
-				writer.WritePixel( 1.0f, 1.0f, 1.0f );
+				writer.WritePixelF( 0.0f, 0.0f, 0.0f );
 #else // _DEBUG
 				if( ( j + k ) & 1 )
 				{

@@ -1,0 +1,43 @@
+#! /usr/bin/env python
+# encoding: utf-8
+
+top = '.'
+PROJECT_NAME = 'fgdlib'
+
+def options(opt):
+	return
+
+def configure(conf):
+	return
+
+def build(bld):
+	source = [
+		'gamedata.cpp',
+		'gdclass.cpp',
+		'gdvar.cpp',
+		'inputoutput.cpp',
+		'wckeyvalues.cpp',
+	]
+
+	includes = [
+		'.',
+		'../public',
+		'../public/tier0',
+		'../public/tier1',
+		'../utils/common',
+		'../common',
+	]
+
+	defines = ['MAPBASE', 'PROTECTED_THINGS_DISABLE']
+
+	bld.stlib(
+		source    = source,
+		target    = PROJECT_NAME,
+		name      = PROJECT_NAME,
+		features  = 'c cxx',
+		includes  = includes,
+		defines   = defines,
+		use       = [],
+		subsystem = bld.env.MSVC_SUBSYSTEM,
+		idx       = bld.get_taskgen_count()
+	)

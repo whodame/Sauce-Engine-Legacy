@@ -376,6 +376,26 @@ bool FileSystem_GetExecutableDir( char *exedir, int exeDirLen )
 #ifdef ANDROID
 	Q_strncpy( exedir, getenv("APP_LIB_PATH"), exeDirLen );
 #elif defined( _WIN32 )
+	if ( Sys_GetExecutableName( exedir, exeDirLen ) )
+	{
+		Q_StripFilename( exedir );
+		if ( exedir[0] )
+		{
+			char probe[MAX_PATH];
+			Q_snprintf( probe, sizeof( probe ), "%s\\filesystem_stdio.dll", exedir );
+			if ( _access( probe, 0 ) == 0 )
+				return true;
+
+			char binDir[MAX_PATH];
+			Q_snprintf( binDir, sizeof( binDir ), "%s\\bin", exedir );
+			Q_snprintf( probe, sizeof( probe ), "%s\\filesystem_stdio.dll", binDir );
+			if ( _access( probe, 0 ) == 0 )
+			{
+				Q_strncpy( exedir, binDir, exeDirLen );
+				return true;
+			}
+		}
+	}
 	Q_strncpy( exedir, "./bin", exeDirLen );
 #else
 	if ( Sys_GetExecutableName( exedir, exeDirLen ) )
@@ -765,6 +785,21 @@ FSReturnCode_t FileSystem_LoadSearchPaths( CFSSearchPathsInit &initInfo )
 	}
 
 	pMainFile->deleteThis();
+
+	// Auto-mount hl2_complete at the tail of GAME search paths if present (Half-Life 2 20th Anniversary Update)
+	{
+		char szHL2Complete[MAX_PATH];
+		V_MakeAbsolutePath( szHL2Complete, sizeof( szHL2Complete ), "hl2_complete", baseDir );
+		V_FixSlashes( szHL2Complete );
+		V_RemoveDotSlashes( szHL2Complete );
+		if ( initInfo.m_pFileSystem->IsDirectory( szHL2Complete ) )
+		{
+			char szHL2CompleteVPK[MAX_PATH];
+			V_snprintf( szHL2CompleteVPK, sizeof( szHL2CompleteVPK ), "%s%chl2_complete_misc.vpk", szHL2Complete, CORRECT_PATH_SEPARATOR );
+			FileSystem_AddLoadedSearchPath( initInfo, "GAME", szHL2CompleteVPK, bLowViolence );
+			FileSystem_AddLoadedSearchPath( initInfo, "GAME", szHL2Complete, bLowViolence );
+		}
+	}
 
 	// Also, mark specific path IDs as "by request only". That way, we won't waste time searching in them
 	// when people forget to specify a search path.
@@ -1187,6 +1222,11 @@ FSReturnCode_t FileSystem_SetBasePaths( IFileSystem *pFileSystem )
 	Q_snprintf( gameBin, sizeof( gameBin ), "lib/srceng/%s/bin", gamePath );
 	AddDirIfExists( pFileSystem, gameBin, "GAMEBIN" );
 #else
+	if ( gamePath[0] )
+	{
+		Q_snprintf( gameBin, sizeof( gameBin ), "%s/bin", gamePath );
+		pFileSystem->AddSearchPath( gameBin, "GAMEBIN" );
+	}
 	Q_snprintf( gameBin, sizeof( gameBin ), "%s/%s", exeDir, gamePath );
 	pFileSystem->AddSearchPath( gameBin, "GAMEBIN" );
 #endif

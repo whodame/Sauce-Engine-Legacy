@@ -1518,7 +1518,7 @@ typedescription_t *CRestore::FindField( const char *pszFieldName, typedescriptio
 			if ( fieldNumber == fieldCount )
 				fieldNumber = 0;
 			
-			if ( stricmp( pTest->fieldName, pszFieldName ) == 0 )
+			if ( V_stricmp( pTest->fieldName, pszFieldName ) == 0 )
 				return pTest;
 		}
 	}
@@ -1607,7 +1607,7 @@ void CRestore::StartBlock( SaveRestoreRecordHeader_t *pHeader )
 
 //-------------------------------------
 
-void CRestore::StartBlock( char szBlockName[] )
+void CRestore::StartBlock( char szBlockName[SIZE_BLOCK_NAME_BUF] )
 {
 	SaveRestoreRecordHeader_t header;
 	StartBlock( &header );
@@ -1635,6 +1635,11 @@ void CRestore::EndBlock()
 
 int CRestore::ReadFields( const char *pname, void *pBaseData, datamap_t *pRootMap, typedescription_t *pFields, int fieldCount )
 {
+	return ReadFieldsInternal( pname, pBaseData, pRootMap, pFields, fieldCount, true );
+}
+
+int CRestore::ReadFieldsInternal( const char *pname, void *pBaseData, datamap_t *pRootMap, typedescription_t *pFields, int fieldCount, bool bEmptyFields )
+{
 	static int lastName = -1;
 	Verify( ReadShort() == sizeof(int) );			// First entry should be an int
 	int symName = m_pData->FindCreateSymbol(pname);
@@ -1653,7 +1658,10 @@ int CRestore::ReadFields( const char *pname, void *pBaseData, datamap_t *pRootMa
 	lastName = symName;
 
 	// Clear out base data
-	EmptyFields( pBaseData, pFields, fieldCount );
+	if ( bEmptyFields )
+	{
+		EmptyFields( pBaseData, pFields, fieldCount );
+	}
 	
 	// Skip over the struct name
 	int i;
@@ -1723,15 +1731,154 @@ int	CRestore::ReadInt( void )
 
 int CRestore::DoReadAll( void *pLeafObject, datamap_t *pLeafMap, datamap_t *pCurMap )
 {
-	// restore base classes first
-	if ( pCurMap->baseMap )
+	// Collect inheritance chain from root base class down to pCurMap
+	datamap_t *chain[64];
+	int nChain = 0;
+	for ( datamap_t *pMap = pCurMap; pMap != NULL && nChain < ARRAYSIZE( chain ); pMap = pMap->baseMap )
 	{
-		int status = DoReadAll( pLeafObject, pLeafMap, pCurMap->baseMap );
-		if ( !status )
-			return status;
+		chain[nChain++] = pMap;
+	}
+	for ( int lo = 0, hi = nChain - 1; lo < hi; ++lo, --hi )
+	{
+		V_swap( chain[lo], chain[hi] );
 	}
 
-	return ReadFields( pCurMap->dataClassName, pLeafObject, pLeafMap, pCurMap->dataDesc, pCurMap->dataNumFields );
+	for ( int idx = 0; idx < nChain; ++idx )
+	{
+		datamap_t *pStepMap = chain[idx];
+
+		if ( m_pData->BytesAvailable() < (int)( 2 * sizeof( short ) ) )
+		{
+			if ( idx > 0 )
+				return 1;
+			return ReadFields( pStepMap->dataClassName, pLeafObject, pLeafMap, pStepMap->dataDesc, pStepMap->dataNumFields );
+		}
+
+		// Peek upcoming class block header without advancing
+		short hdrSize = ReadShort();
+		short curSym = ReadShort();
+		m_pData->Rewind( 2 * sizeof( short ) );
+
+		int symExpected = m_pData->FindCreateSymbol( pStepMap->dataClassName );
+		if ( hdrSize == (short)sizeof( int ) && curSym == symExpected )
+		{
+			if ( !ReadFields( pStepMap->dataClassName, pLeafObject, pLeafMap, pStepMap->dataDesc, pStepMap->dataNumFields ) )
+				return 0;
+			continue;
+		}
+
+		// Backward-compatibility recovery for vanilla HL2 / pre-Mapbase saves whose
+		// class names or inheritance graphs differ from Mapbase (e.g. CBaseToggle
+		// removed from CBaseTrigger, ParserResponse renamed from Response, or
+		// newly-added Mapbase datadescs like CHealthVial / CItemAmmo / CAI_GrenadeUser).
+		const char *pCurName = ( hdrSize == (short)sizeof( int ) ) ? m_pData->StringFromSymbol( curSym ) : NULL;
+		if ( pCurName && pCurName[0] )
+		{
+			// 1. Renamed struct: Mapbase ParserResponse <-> vanilla Response
+			if ( Q_stricmp( pStepMap->dataClassName, "ParserResponse" ) == 0 && Q_stricmp( pCurName, "Response" ) == 0 )
+			{
+				if ( !ReadFields( pCurName, pLeafObject, pLeafMap, pStepMap->dataDesc, pStepMap->dataNumFields ) )
+					return 0;
+				continue;
+			}
+
+			// 2. Inserted intermediate base class (e.g. CAI_GrenadeUser): stream already at a derived class in chain
+			bool bMatchedDerived = false;
+			for ( int k = idx + 1; k < nChain; ++k )
+			{
+				if ( Q_stricmp( pCurName, chain[k]->dataClassName ) == 0 )
+				{
+					bMatchedDerived = true;
+					break;
+				}
+			}
+			if ( bMatchedDerived )
+			{
+				continue;
+			}
+
+			// 3. Newly-added leaf datadesc (e.g. CHealthVial, CItemAmmo, CBaseHLBludgeonWeapon):
+			// stream has already reached the next entity's root CBaseEntity block
+			if ( idx > 0 && Q_stricmp( pCurName, "CBaseEntity" ) == 0 )
+			{
+				return 1;
+			}
+
+			// 4. Removed base class (e.g. CBaseToggle removed from CBaseTrigger):
+			// verify the block immediately following pCurName matches chain[idx..nChain-1]
+			if ( idx > 0 )
+			{
+				int savedPos = GetReadPos();
+				int matchedChainIdx = -1;
+				if ( m_pData->BytesAvailable() >= (int)( 2 * sizeof( short ) + sizeof( int ) ) )
+				{
+					ReadShort(); // sizeof(int)
+					ReadShort(); // curSym
+					int nRemovedFields = ReadInt();
+					if ( nRemovedFields >= 0 && nRemovedFields < 4096 )
+					{
+						bool bFieldsOk = true;
+						for ( int fi = 0; fi < nRemovedFields; ++fi )
+						{
+							if ( m_pData->BytesAvailable() < (int)( 2 * sizeof( short ) ) )
+							{
+								bFieldsOk = false;
+								break;
+							}
+							SaveRestoreRecordHeader_t fh;
+							ReadHeader( &fh );
+							if ( fh.size < 0 || fh.size > m_pData->BytesAvailable() )
+							{
+								bFieldsOk = false;
+								break;
+							}
+							BufferSkipBytes( fh.size );
+						}
+						if ( bFieldsOk && m_pData->BytesAvailable() >= (int)( 2 * sizeof( short ) ) )
+						{
+							short nextHdrSize = ReadShort();
+							short nextSym = ReadShort();
+							const char *pNextName = m_pData->StringFromSymbol( nextSym );
+							if ( nextHdrSize == (short)sizeof( int ) && pNextName )
+							{
+								for ( int k = idx; k < nChain; ++k )
+								{
+									if ( Q_stricmp( pNextName, chain[k]->dataClassName ) == 0 )
+									{
+										matchedChainIdx = k;
+										break;
+									}
+								}
+							}
+						}
+					}
+				}
+				SetReadPos( savedPos );
+
+				if ( matchedChainIdx >= idx )
+				{
+					// Apply any fields migrated from the removed base class (e.g. CBaseToggle::m_flWait,
+					// m_hActivator, m_sMaster -> CBaseTrigger) into the matching target class first,
+					// then read the target class without clearing those migrated fields.
+					datamap_t *pTargetMap = chain[matchedChainIdx];
+					EmptyFields( pLeafObject, pTargetMap->dataDesc, pTargetMap->dataNumFields );
+					if ( !ReadFieldsInternal( pCurName, pLeafObject, pLeafMap, pTargetMap->dataDesc, pTargetMap->dataNumFields, false ) )
+						return 0;
+
+					idx = matchedChainIdx;
+					if ( !ReadFieldsInternal( pTargetMap->dataClassName, pLeafObject, pLeafMap, pTargetMap->dataDesc, pTargetMap->dataNumFields, false ) )
+						return 0;
+					continue;
+				}
+			}
+		}
+
+		// Unrecognized mismatch — fall through to standard ReadFields warning & abort
+		if ( !ReadFields( pStepMap->dataClassName, pLeafObject, pLeafMap, pStepMap->dataDesc, pStepMap->dataNumFields ) )
+			return 0;
+	}
+
+	return 1;
 }
 
 //-------------------------------------

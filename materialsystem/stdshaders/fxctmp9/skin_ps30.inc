@@ -226,7 +226,10 @@ public:
 	int GetIndex() const
 	{
 		Assert( m_bCONVERT_TO_SRGB && m_bCUBEMAP && m_bSELFILLUM && m_bSELFILLUMFRESNEL && m_bFLASHLIGHT && m_bLIGHTWARPTEXTURE && m_bPHONGWARPTEXTURE && m_bWRINKLEMAP && m_bDETAIL_BLEND_MODE && m_bDETAILTEXTURE && m_bRIMLIGHT && m_bFLASHLIGHTDEPTHFILTERMODE && m_bFASTPATH_NOBUMP && m_bBLENDTINTBYBASEALPHA );
-		return ( 80 * m_nCONVERT_TO_SRGB ) + ( 80 * m_nCUBEMAP ) + ( 160 * m_nSELFILLUM ) + ( 320 * m_nSELFILLUMFRESNEL ) + ( 640 * m_nFLASHLIGHT ) + ( 1280 * m_nLIGHTWARPTEXTURE ) + ( 2560 * m_nPHONGWARPTEXTURE ) + ( 5120 * m_nWRINKLEMAP ) + ( 10240 * m_nDETAIL_BLEND_MODE ) + ( 71680 * m_nDETAILTEXTURE ) + ( 143360 * m_nRIMLIGHT ) + ( 286720 * m_nFLASHLIGHTDEPTHFILTERMODE ) + ( 860160 * m_nFASTPATH_NOBUMP ) + ( 1720320 * m_nBLENDTINTBYBASEALPHA ) + 0;
+		static int s_nDyn = 0;
+		if ( !s_nDyn ) s_nDyn = ShaderLib_GetVCSDynamicCombos( "skin_ps30", false, 120 );
+		int nDyn = s_nDyn ? s_nDyn : 120;
+		return nDyn * ( ( 1 * m_nCONVERT_TO_SRGB ) + ( 1 * m_nCUBEMAP ) + ( 2 * m_nSELFILLUM ) + ( 4 * m_nSELFILLUMFRESNEL ) + ( 8 * m_nFLASHLIGHT ) + ( 16 * m_nLIGHTWARPTEXTURE ) + ( 32 * m_nPHONGWARPTEXTURE ) + ( 64 * m_nWRINKLEMAP ) + ( 128 * m_nDETAIL_BLEND_MODE ) + ( 896 * m_nDETAILTEXTURE ) + ( 1792 * m_nRIMLIGHT ) + ( 3584 * m_nFLASHLIGHTDEPTHFILTERMODE ) + ( 10752 * m_nFASTPATH_NOBUMP ) + ( 21504 * m_nBLENDTINTBYBASEALPHA ) + 0 );
 	}
 };
 
@@ -259,7 +262,7 @@ public:
 
 	void SetPIXELFOGTYPE( int i )
 	{
-		Assert( i >= 0 && i <= 1 );
+		Assert( i >= 0 && i <= 2 );
 		m_nPIXELFOGTYPE = i;
 #ifdef _DEBUG
 		m_bPIXELFOGTYPE = true;
@@ -312,7 +315,15 @@ public:
 	int GetIndex() const
 	{
 		Assert( m_bWRITEWATERFOGTODESTALPHA && m_bPIXELFOGTYPE && m_bNUM_LIGHTS && m_bWRITE_DEPTH_TO_DESTALPHA && m_bFLASHLIGHTSHADOWS );
-		return ( 1 * m_nWRITEWATERFOGTODESTALPHA ) + ( 2 * m_nPIXELFOGTYPE ) + ( 4 * m_nNUM_LIGHTS ) + ( 20 * m_nWRITE_DEPTH_TO_DESTALPHA ) + ( 40 * m_nFLASHLIGHTSHADOWS ) + 0;
+		static int s_nDyn = 0;
+		if ( !s_nDyn ) s_nDyn = ShaderLib_GetVCSDynamicCombos( "skin_ps30", false, 120 );
+		int nDyn = s_nDyn ? s_nDyn : 120;
+		if ( nDyn <= 80 )
+		{
+			int nFog = ( m_nPIXELFOGTYPE == 2 ) ? 0 : m_nPIXELFOGTYPE;
+			return ( 1 * m_nWRITEWATERFOGTODESTALPHA ) + ( 2 * nFog ) + ( 4 * m_nNUM_LIGHTS ) + ( 20 * m_nWRITE_DEPTH_TO_DESTALPHA ) + ( 40 * m_nFLASHLIGHTSHADOWS ) + 0;
+		}
+		return ( 1 * m_nWRITEWATERFOGTODESTALPHA ) + ( 2 * m_nPIXELFOGTYPE ) + ( 6 * m_nNUM_LIGHTS ) + ( 30 * m_nWRITE_DEPTH_TO_DESTALPHA ) + ( 60 * m_nFLASHLIGHTSHADOWS ) + 0;
 	}
 };
 

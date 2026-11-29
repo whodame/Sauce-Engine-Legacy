@@ -2585,7 +2585,7 @@ bool CGameServer::SpawnServer( const char *szMapName, const char *szMapFile, con
 	{
 		if ( g_pFileSystem->FileExists( "stale.txt", "GAME" ) )
 		{
-			Warning( "This map is not final!!  Needs to be rebuilt without -keepstalezip and without -onlyents\n" );
+			DevMsg( "This map is not final!!  Needs to be rebuilt without -keepstalezip and without -onlyents\n" );
 		}
 	}
 

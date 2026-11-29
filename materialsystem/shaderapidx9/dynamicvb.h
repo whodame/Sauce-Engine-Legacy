@@ -130,7 +130,10 @@ public:
 	{
 		Assert( m_bDynamic && !m_bLocked && vertexSize );
 		m_VertexSize = vertexSize;
-		m_VertexCount = m_nBufferSize / vertexSize;
+		int nCount = m_nBufferSize / vertexSize;
+		// Dynamic meshes use 16-bit indices based on baseVertexIndex = nLockOffset / m_VertexSize,
+		// so a single lock / ring window must stay within 65535 vertices to avoid index wraparound.
+		m_VertexCount = ( nCount > 65535 ) ? 65535 : nCount;
 	}
 
 	// Compute the next offset for the next lock
@@ -138,6 +141,9 @@ public:
 
 	// Returns the allocated size
 	int AllocationSize() const;
+	int BufferSize() const { return m_nBufferSize; }
+	HRESULT GetLastHR() const { return m_LastHR; }
+	bool HasValidBuffer() const { return ( m_pVB != NULL ) || ( m_pSysmemBuffer != NULL ); }
 
 	// Returns the number of vertices we have enough room for
 	int NumVerticesUntilFlush() const
@@ -176,7 +182,16 @@ public:
 		
 		return m_VertexCount;
 #else
-		return (m_nBufferSize - NextLockOffset()) / m_VertexSize;
+		int nNextOffset = NextLockOffset();
+		int nRoomByBytes = ( m_nBufferSize - nNextOffset ) / m_VertexSize;
+		if ( m_bDynamic )
+		{
+			int nRoomByIndex16 = 65535 - ( nNextOffset / m_VertexSize );
+			if ( nRoomByIndex16 < 0 )
+				nRoomByIndex16 = 0;
+			return ( nRoomByBytes < nRoomByIndex16 ) ? nRoomByBytes : nRoomByIndex16;
+		}
+		return nRoomByBytes;
 #endif
 	}
 
@@ -245,6 +260,7 @@ private:
 	DWORD			m_TheFVF;
 	byte			*m_pSysmemBuffer;
 	int				m_nSysmemBufferStartBytes;
+	HRESULT			m_LastHR;
 
 	uint			m_nLockCount;
 	unsigned char	m_bDynamic : 1;
@@ -292,7 +308,8 @@ inline CVertexBuffer::CVertexBuffer(IDirect3DDevice9 * pD3D, VertexFormat_t fmt,
 		m_bSoftwareVertexProcessing( bSoftwareVertexProcessing ),
 		m_bDynamic(dynamic),
 		m_VertexBufferFormat( fmt ),
-		m_bLateCreateShouldDiscard( false )
+		m_bLateCreateShouldDiscard( false ),
+		m_LastHR( D3D_OK )
 #ifdef _X360
 		,m_pAllocatedMemory(NULL)
 		,m_iNextBlockingPosition(0)
@@ -394,13 +411,49 @@ void CVertexBuffer::Create( IDirect3DDevice9 *pD3D )
 
 	HRESULT hr = pD3D->CreateVertexBuffer( m_nBufferSize, desc.Usage, desc.FVF, desc.Pool, &m_pVB, NULL );
 
-	if ( hr == D3DERR_OUTOFVIDEOMEMORY || hr == E_OUTOFMEMORY )
+	if ( FAILED( hr ) || !m_pVB )
 	{
-		// Don't have the memory for this.  Try flushing all managed resources
-		// out of vid mem and try again.
-		// FIXME: need to record this
+		// Flush managed resources and retry at requested size first
 		pD3D->EvictManagedResources();
-		pD3D->CreateVertexBuffer( m_nBufferSize, desc.Usage, desc.FVF, desc.Pool, &m_pVB, NULL );
+		hr = pD3D->CreateVertexBuffer( m_nBufferSize, desc.Usage, desc.FVF, desc.Pool, &m_pVB, NULL );
+	}
+
+	// On Windows 7 / older DirectX 9 drivers or low-VRAM GPUs, large dynamic VBs
+	// can fail CreateVertexBuffer. Gracefully halve down to 1 MB instead of crashing.
+	if ( ( FAILED( hr ) || !m_pVB ) && m_bDynamic )
+	{
+		const int nMinDynamicBytes = 1024 * 1024;
+		int nRequestedBytes = m_nBufferSize;
+		int nTryBytes = m_nBufferSize;
+		while ( ( FAILED( hr ) || !m_pVB ) && nTryBytes > nMinDynamicBytes )
+		{
+			nTryBytes = Max( nMinDynamicBytes, nTryBytes / 2 );
+			if ( m_VertexSize > 0 )
+			{
+				nTryBytes = ( nTryBytes / m_VertexSize ) * m_VertexSize;
+				if ( nTryBytes <= 0 )
+					break;
+			}
+			pD3D->EvictManagedResources();
+			hr = pD3D->CreateVertexBuffer( nTryBytes, desc.Usage, desc.FVF, desc.Pool, &m_pVB, NULL );
+			if ( SUCCEEDED( hr ) && m_pVB )
+			{
+				Warning( "CVertexBuffer::Create: reduced dynamic VB from %d bytes to %d bytes for driver compatibility\n", nRequestedBytes, nTryBytes );
+				m_nBufferSize = nTryBytes;
+				if ( m_VertexSize > 0 )
+				{
+					m_VertexCount = m_nBufferSize / m_VertexSize;
+				}
+				break;
+			}
+		}
+	}
+
+	m_LastHR = hr;
+	if ( FAILED( hr ) || !m_pVB )
+	{
+		Warning( "CVertexBuffer::Create: CreateVertexBuffer failed (size=%d, dynamic=%d, pool=%d, hr=0x%08X)\n",
+			m_nBufferSize, (int)m_bDynamic, (int)desc.Pool, (unsigned int)hr );
 	}
 
 #ifdef _DEBUG
@@ -669,7 +722,14 @@ inline bool CVertexBuffer::HasEnoughRoom( int numVertices ) const
 #if defined( _X360 )
 	return numVertices <= m_VertexCount; //the ring buffer will free room as needed
 #else
-	return (NextLockOffset() + (numVertices * m_VertexSize)) <= m_nBufferSize;
+	int nNextOffset = NextLockOffset();
+	if ( ( nNextOffset + ( numVertices * m_VertexSize ) ) > m_nBufferSize )
+		return false;
+	// Prevent baseVertexIndex + numVertices from exceeding 16-bit index range (65535)
+	// when DYNAMIC_VERTEX_BUFFER_MEMORY is larger than 65535 * m_VertexSize.
+	if ( m_bDynamic && ( ( nNextOffset / m_VertexSize ) + numVertices ) > 65535 )
+		return false;
+	return true;
 #endif
 }
 
@@ -880,16 +940,43 @@ inline unsigned char* CVertexBuffer::Lock( int numVerts, int& baseVertexIndex )
 	}
 	else 
 	{
-		m_pVB->Lock( nLockOffset, 
+		HRESULT hr = m_pVB->Lock( nLockOffset, 
 					nBufferSize, 
 					reinterpret_cast< void** >( &pLockedData ), 
 					dwFlags );
+		if ( FAILED( hr ) || !pLockedData )
+		{
+			pLockedData = NULL;
+			Dx9Device()->EvictManagedResources();
+			hr = m_pVB->Lock( nLockOffset,
+					nBufferSize,
+					reinterpret_cast< void** >( &pLockedData ),
+					dwFlags );
+		}
+		if ( ( FAILED( hr ) || !pLockedData ) && m_bDynamic && ( dwFlags & ( D3DLOCK_DISCARD | D3DLOCK_NOOVERWRITE ) ) )
+		{
+			// Driver may be out of renaming memory for D3DLOCK_DISCARD; fall back to synchronous lock.
+			pLockedData = NULL;
+			hr = m_pVB->Lock( nLockOffset,
+					nBufferSize,
+					reinterpret_cast< void** >( &pLockedData ),
+					D3DLOCK_NOSYSLOCK );
+		}
+		m_LastHR = hr;
+		if ( FAILED( hr ) || !pLockedData )
+		{
+			Warning( "CVertexBuffer::Lock failed (offset=%d, size=%d, flags=0x%x, dynamic=%d, hr=0x%08X)\n",
+				nLockOffset, nBufferSize, (unsigned int)dwFlags, (int)m_bDynamic, (unsigned int)hr );
+			return 0;
+		}
 	}
 #else
 	pLockedData = m_pAllocatedMemory + nLockOffset;
 #endif
 
 	Assert( pLockedData != 0 );
+	if ( !pLockedData )
+		return 0;
 	m_bLocked = true;
 	if ( !IsX360() )
 	{
@@ -1067,16 +1154,31 @@ inline void CVertexBuffer::HandleLateCreation( )
 	m_bLateCreateShouldDiscard = false;
 	
 	// Don't use the Lock function, it does a bunch of stuff we don't want.
-	HRESULT hr = m_pVB->Lock( m_nSysmemBufferStartBytes, 
-	                         dataToWriteBytes,
-				             &pWritePtr,
-				             dwFlags);
+	if ( m_pVB )
+	{
+		HRESULT hr = m_pVB->Lock( m_nSysmemBufferStartBytes, 
+		                         dataToWriteBytes,
+					             &pWritePtr,
+					             dwFlags);
+		if ( ( FAILED( hr ) || !pWritePtr ) && m_bDynamic )
+		{
+			pWritePtr = NULL;
+			hr = m_pVB->Lock( m_nSysmemBufferStartBytes,
+					          dataToWriteBytes,
+					          &pWritePtr,
+					          D3DLOCK_NOSYSLOCK );
+		}
+		m_LastHR = hr;
 
-	// If this fails we're about to crash. Consider skipping the update and leaving 
-	// m_pSysmemBuffer around to try again later. (For example in case of device loss)
-	Assert( SUCCEEDED( hr ) ); hr; 
-	memcpy( pWritePtr, m_pSysmemBuffer + m_nSysmemBufferStartBytes, dataToWriteBytes );
-	ReallyUnlock( dataToWriteBytes );
+		// If this fails we're about to crash. Consider skipping the update and leaving 
+		// m_pSysmemBuffer around to try again later. (For example in case of device loss)
+		Assert( SUCCEEDED( hr ) );
+		if ( SUCCEEDED( hr ) && pWritePtr )
+		{
+			memcpy( pWritePtr, m_pSysmemBuffer + m_nSysmemBufferStartBytes, dataToWriteBytes );
+			ReallyUnlock( dataToWriteBytes );
+		}
+	}
 
 	MemAlloc_FreeAligned( m_pSysmemBuffer );
 	m_pSysmemBuffer = NULL;

@@ -1380,7 +1380,7 @@ void R_RedownloadAllLightmaps()
 	static bool initializedBlockLights = false;
 	if (!initializedBlockLights)
 	{
-		memset( &blocklights[0][0][0], 0, MAX_LIGHTMAP_DIM_INCLUDING_BORDER * MAX_LIGHTMAP_DIM_INCLUDING_BORDER * (NUM_BUMP_VECTS + 1) * sizeof( Vector ) );
+		memset( &blocklights[0][0][0], 0, MAX_LIGHTMAP_DIM_INCLUDING_BORDER * MAX_LIGHTMAP_DIM_INCLUDING_BORDER * (NUM_BUMP_VECTS + 1) * sizeof( Vector4D ) );
 		initializedBlockLights = true;
 	}
 #endif

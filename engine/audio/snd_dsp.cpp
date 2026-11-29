@@ -5464,9 +5464,12 @@ pset_t * PSET_Alloc ( int ipsettemplate )
 	pset_t *ppset;
 	bool fok;
 
+	if ( !g_psettemplates || g_cpsettemplates <= 0 )
+		return NULL;
+
 	// don't excede array bounds
 
-	if ( ipsettemplate >= g_cpsettemplates)
+	if ( ipsettemplate < 0 || ipsettemplate >= g_cpsettemplates )
 		ipsettemplate = 0;
 
 	// find free slot
@@ -5517,6 +5520,7 @@ pset_t * PSET_Alloc ( int ipsettemplate )
 		// failed to init one or more processors
 		Warning( "Sound DSP: preset failed to init.\n");
 		PRC_FreeAll ( ppset->prcs, ppset->cprcs );
+		Q_memset( ppset, 0, sizeof(pset_t) );
 		return NULL;
 	}
 
@@ -9124,13 +9128,18 @@ bool DSP_LoadPresetFile( void )
 		Error( "DSP_LoadPresetFile: unable to open '%s'\n", szFile );
 		return bResult;
 	}
-	pbuffer = (char *)buf.PeekGet(); // Use malloc - free at end of this routine
+	buf.PutChar( 0 );
+	pbuffer = (char *)buf.PeekGet();
 
 	pstart = pbuffer;
 
 	// figure out how many presets we're loading - count outer parens.
 
 	cpresets = DSP_CountFilePresets( pstart );
+	if ( cpresets <= 0 )
+	{
+		goto load_exit;
+	}
 	
 	g_cpsettemplates = cpresets;
 
@@ -9166,12 +9175,20 @@ bool DSP_LoadPresetFile( void )
 			break;
 		}
 
+		if ( strlen(com_token) <= 0 )
+			break;
+
 		// found start of a new preset definition
 
 		// get preset #, type, cprocessors, gain
 		
 		pstart = COM_Parse( pstart );
 		ipreset = atoi( com_token );
+		if ( ipreset < 0 || ipreset >= cpresets )
+		{
+			DevMsg( "DSP PARSE ERROR!!! dsp_presets.txt: preset index %d out of range [0, %d)\n", ipreset, cpresets );
+			ipreset = clamp( ipreset, 0, cpresets - 1 );
+		}
 
 		pstart = COM_Parse( pstart );
 		itype = (int)DSP_LookupStringToken( com_token , ipreset);
@@ -9230,13 +9247,14 @@ bool DSP_LoadPresetFile( void )
 				}
 			}
 	
-			if ( fdone )
+			if ( fdone || strlen(com_token) <= 0 )
 				break;
 
 			// get processor type
 
 			pstart = COM_Parse( pstart );
-			g_psettemplates[ipreset].prcs[cproc].type = (int)DSP_LookupStringToken( com_token, ipreset );
+			int nProcIdx = min( cproc, CPSET_PRCS - 1 );
+			g_psettemplates[ipreset].prcs[nProcIdx].type = (int)DSP_LookupStringToken( com_token, ipreset );
 
 			// get param 0..n or stop when hit closing CHAR_RIGHT_PAREN
 
@@ -9252,11 +9270,10 @@ bool DSP_LoadPresetFile( void )
 				if ( com_token[0] == CHAR_RIGHT_PAREN )
 					break;
 
-				g_psettemplates[ipreset].prcs[cproc].prm[ip++] = DSP_LookupStringToken( com_token, ipreset );
-				
-				// cap at max params
-
-				ip = min(ip, CPRCPARAMS);
+				if ( ip < CPRCPARAMS )
+				{
+					g_psettemplates[ipreset].prcs[nProcIdx].prm[ip++] = DSP_LookupStringToken( com_token, ipreset );
+				}
 			}
 			
 			cproc++;

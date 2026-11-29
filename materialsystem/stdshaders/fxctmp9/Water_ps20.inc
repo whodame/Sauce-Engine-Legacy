@@ -107,6 +107,27 @@ public:
 #endif
 	}
 private:
+	int m_nLIGHTMAPWATERFOG;
+#ifdef _DEBUG
+	bool m_bLIGHTMAPWATERFOG;
+#endif
+public:
+	void SetLIGHTMAPWATERFOG( int i )
+	{
+		Assert( i >= 0 && i <= 1 );
+		m_nLIGHTMAPWATERFOG = i;
+#ifdef _DEBUG
+		m_bLIGHTMAPWATERFOG = true;
+#endif
+	}
+	void SetLIGHTMAPWATERFOG( bool i )
+	{
+		m_nLIGHTMAPWATERFOG = i ? 1 : 0;
+#ifdef _DEBUG
+		m_bLIGHTMAPWATERFOG = true;
+#endif
+	}
+private:
 	int m_nNORMAL_DECODE_MODE;
 #ifdef _DEBUG
 	bool m_bNORMAL_DECODE_MODE;
@@ -151,22 +172,24 @@ public:
 #endif // _DEBUG
 		m_nABOVEWATER = 0;
 #ifdef _DEBUG
+		m_bLIGHTMAPWATERFOG = false;
+#endif // _DEBUG
+		m_nLIGHTMAPWATERFOG = 0;
+#ifdef _DEBUG
 		m_bNORMAL_DECODE_MODE = false;
 #endif // _DEBUG
 		m_nNORMAL_DECODE_MODE = 0;
 	}
 	int GetIndex()
 	{
-		// Asserts to make sure that we aren't using any skipped combinations.
-		// Asserts to make sure that we are setting all of the combination vars.
 #ifdef _DEBUG
-		bool bAllStaticVarsDefined = m_bBASETEXTURE && m_bMULTITEXTURE && m_bREFLECT && m_bREFRACT && m_bABOVEWATER && m_bNORMAL_DECODE_MODE;
+		bool bAllStaticVarsDefined = m_bBASETEXTURE && m_bMULTITEXTURE && m_bREFLECT && m_bREFRACT && m_bABOVEWATER && m_bLIGHTMAPWATERFOG && m_bNORMAL_DECODE_MODE;
 		Assert( bAllStaticVarsDefined );
 #endif // _DEBUG
-		return ( 2 * m_nBASETEXTURE ) + ( 4 * m_nMULTITEXTURE ) + ( 8 * m_nREFLECT ) + ( 16 * m_nREFRACT ) + ( 32 * m_nABOVEWATER ) + ( 64 * m_nNORMAL_DECODE_MODE ) + 0;
+		return ( 2 * m_nBASETEXTURE ) + ( 4 * m_nMULTITEXTURE ) + ( 8 * m_nREFLECT ) + ( 16 * m_nREFRACT ) + ( 32 * m_nABOVEWATER ) + ( 64 * m_nLIGHTMAPWATERFOG ) + ( 128 * m_nNORMAL_DECODE_MODE ) + 0;
 	}
 };
-#define shaderStaticTest_water_ps20 psh_forgot_to_set_static_BASETEXTURE + psh_forgot_to_set_static_MULTITEXTURE + psh_forgot_to_set_static_REFLECT + psh_forgot_to_set_static_REFRACT + psh_forgot_to_set_static_ABOVEWATER + psh_forgot_to_set_static_NORMAL_DECODE_MODE + 0
+#define shaderStaticTest_water_ps20 psh_forgot_to_set_static_BASETEXTURE + psh_forgot_to_set_static_MULTITEXTURE + psh_forgot_to_set_static_REFLECT + psh_forgot_to_set_static_REFRACT + psh_forgot_to_set_static_ABOVEWATER + psh_forgot_to_set_static_LIGHTMAPWATERFOG + psh_forgot_to_set_static_NORMAL_DECODE_MODE + 0
 class water_ps20_Dynamic_Index
 {
 private:
@@ -177,7 +200,7 @@ private:
 public:
 	void SetPIXELFOGTYPE( int i )
 	{
-		Assert( i >= 0 && i <= 1 );
+		Assert( i >= 0 && i <= 2 );
 		m_nPIXELFOGTYPE = i;
 #ifdef _DEBUG
 		m_bPIXELFOGTYPE = true;
@@ -200,13 +223,12 @@ public:
 	}
 	int GetIndex()
 	{
-		// Asserts to make sure that we aren't using any skipped combinations.
-		// Asserts to make sure that we are setting all of the combination vars.
 #ifdef _DEBUG
 		bool bAllDynamicVarsDefined = m_bPIXELFOGTYPE;
 		Assert( bAllDynamicVarsDefined );
 #endif // _DEBUG
-		return ( 1 * m_nPIXELFOGTYPE ) + 0;
+		int nFog = ( m_nPIXELFOGTYPE == 2 ) ? 0 : m_nPIXELFOGTYPE;
+		return ( 1 * nFog ) + 0;
 	}
 };
 #define shaderDynamicTest_water_ps20 psh_forgot_to_set_dynamic_PIXELFOGTYPE + 0

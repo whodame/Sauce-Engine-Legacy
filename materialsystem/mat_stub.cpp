@@ -2277,6 +2277,7 @@ public:
 		return false;	
 	}
 	virtual uint32_t GetShaderAPIGLTexture(ITexture*, int, int) {return 0;}
+	virtual void *GetShaderAPID3DTexture(ITexture*, int, int) {return NULL;}
 };
 
 

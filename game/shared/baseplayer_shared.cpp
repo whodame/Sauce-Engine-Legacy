@@ -6,6 +6,7 @@
 //=============================================================================//
 
 #include "cbase.h"
+#include "collisionutils.h"
 #include "movevars_shared.h"
 #include "util_shared.h"
 #include "datacache/imdlcache.h"
@@ -1095,6 +1096,7 @@ CBaseEntity *CBasePlayer::FindUseEntity()
 	float nearestDist = FLT_MAX;
 	// try the hit entity if there is one, or the ground entity if there isn't.
 	CBaseEntity *pNearest = NULL;
+	float flCenterSolidDist = (float)PLAYER_USE_RADIUS + 32.0f;
 
 	const int NUM_TANGENTS = 8;
 	// trace a box at successive angles down
@@ -1105,6 +1107,7 @@ CBaseEntity *CBasePlayer::FindUseEntity()
 		if ( i == 0 )
 		{
 			UTIL_TraceLine( searchCenter, searchCenter + forward * 1024, useableContents, this, COLLISION_GROUP_NONE, &tr );
+			flCenterSolidDist = ( tr.endpos - searchCenter ).Length();
 		}
 		else
 		{
@@ -1157,6 +1160,54 @@ CBaseEntity *CBasePlayer::FindUseEntity()
 				// if this is directly under the cursor just return it now
 				if ( i == 0 )
 					return pObject;
+			}
+		}
+
+		// Pinpoint crosshair ray test for non-solid usable entities (e.g. non-solid func_button arrays):
+		// UTIL_TraceLine skips FSOLID_NOT_SOLID, so without this the radius fallback picks the closest
+		// button instead of the exact button under the crosshair.
+		if ( i == 0 )
+		{
+			float flRayLen = MIN( flCenterSolidDist, (float)PLAYER_USE_RADIUS + 32.0f );
+			if ( flRayLen > 0.1f )
+			{
+				Ray_t eyeRay;
+				eyeRay.Init( searchCenter, searchCenter + forward * flRayLen );
+				CBaseEntity *pBestNonSolid = NULL;
+				float flBestFrac = 2.0f;
+				float centerZ = CollisionProp()->WorldSpaceCenter().z;
+
+				for ( CEntitySphereQuery nsSphere( searchCenter, PLAYER_USE_RADIUS + 32.0f ); CBaseEntity *pCand = nsSphere.GetCurrentEntity(); nsSphere.NextEntity() )
+				{
+					if ( !pCand || pCand->IsSolid() || !IsUseableEntity( pCand, FCAP_USE_IN_RADIUS ) )
+						continue;
+
+					trace_t trNS;
+					if ( IntersectRayWithOBB( eyeRay, pCand->CollisionProp()->GetCollisionOrigin(), pCand->CollisionProp()->GetCollisionAngles(),
+											  pCand->CollisionProp()->OBBMins(), pCand->CollisionProp()->OBBMaxs(), 0.0f, &trNS ) )
+					{
+						if ( trNS.fraction < flBestFrac )
+						{
+							Vector hitPos = searchCenter + forward * ( flRayLen * trNS.fraction );
+							Vector delta = hitPos - searchCenter;
+							delta.z = IntervalDistance( hitPos.z, centerZ + CollisionProp()->OBBMins().z, centerZ + CollisionProp()->OBBMaxs().z );
+							if ( delta.Length() < PLAYER_USE_RADIUS )
+							{
+								flBestFrac = trNS.fraction;
+								pBestNonSolid = pCand;
+							}
+						}
+					}
+				}
+
+				if ( pBestNonSolid )
+				{
+					if ( sv_debug_player_use.GetBool() )
+					{
+						Msg( "Non-solid crosshair ray using: %s\n", pBestNonSolid->GetDebugName() );
+					}
+					return pBestNonSolid;
+				}
 			}
 		}
 	}

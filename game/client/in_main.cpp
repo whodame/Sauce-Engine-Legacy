@@ -1238,6 +1238,29 @@ void CInput::CreateMove ( int sequence_number, float input_sample_frametime, boo
 
 		if ( UseVR() )
 		{
+			VRControllerInput_t vrCtrl;
+			if ( g_pSourceVR->GetControllerInput( &vrCtrl ) )
+			{
+				if ( vrCtrl.flMoveY != 0.0f && cmd->forwardmove == 0.0f )
+					cmd->forwardmove = vrCtrl.flMoveY * cl_forwardspeed.GetFloat();
+				if ( vrCtrl.flMoveX != 0.0f && cmd->sidemove == 0.0f )
+					cmd->sidemove = vrCtrl.flMoveX * cl_sidespeed.GetFloat();
+				if ( vrCtrl.flTurnX != 0.0f )
+				{
+					QAngle ang;
+					engine->GetViewAngles( ang );
+					ang[YAW] = AngleNormalize( ang[YAW] - vrCtrl.flTurnX * 120.0f * input_sample_frametime );
+					engine->SetViewAngles( ang );
+				}
+				if ( vrCtrl.nButtons & 1 )  cmd->buttons |= IN_ATTACK;
+				if ( vrCtrl.nButtons & 2 )  cmd->buttons |= IN_ATTACK2;
+				if ( vrCtrl.nButtons & 4 )  cmd->buttons |= IN_USE;
+				if ( vrCtrl.nButtons & 8 )  cmd->buttons |= IN_JUMP;
+				if ( vrCtrl.nButtons & 16 ) cmd->buttons |= IN_DUCK;
+				if ( vrCtrl.nButtons & 32 ) cmd->buttons |= IN_RELOAD;
+				if ( vrCtrl.nButtons & 64 ) cmd->buttons |= IN_SPEED;
+			}
+
 			C_BasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer();
 			if( pPlayer && !pPlayer->GetVehicle() )
 			{

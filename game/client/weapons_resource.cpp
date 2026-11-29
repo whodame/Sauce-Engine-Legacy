@@ -104,6 +104,24 @@ void WeaponsResource::LoadWeaponSprites( WEAPON_FILE_INFO_HANDLE hWeaponFileInfo
 	pWeaponInfo->iconSmall = NULL;
 
 	char sz[128];
+
+#ifdef MAPBASE
+	if ( pWeaponInfo->bCustom )
+	{
+		// Load the map-specific script instead
+		char szMapName[MAX_PATH];
+		szMapName[0] = '\0';
+		if ( engine && engine->GetLevelName() && engine->GetLevelName()[0] )
+		{
+			Q_FileBase( engine->GetLevelName(), szMapName, sizeof( szMapName ) );
+		}
+		if ( szMapName[0] )
+			Q_snprintf( sz, sizeof( sz ), "maps/%s_%s", szMapName, pWeaponInfo->szClassName );
+		else
+			Q_snprintf( sz, sizeof( sz ), "scripts/%s", pWeaponInfo->szClassName );
+	}
+	else
+#endif
 	Q_snprintf(sz, sizeof( sz ), "scripts/%s", pWeaponInfo->szClassName);
 
 	CUtlDict< CHudTexture *, int > tempList;

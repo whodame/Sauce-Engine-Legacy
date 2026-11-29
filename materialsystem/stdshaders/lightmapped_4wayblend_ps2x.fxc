@@ -1,0 +1,217 @@
+//========= Copyright Valve Corporation, All rights reserved. ============//
+//
+// Purpose: CS:GO Lightmapped_4WayBlend DX9 Pixel Shader
+//
+//=============================================================================//
+
+// STATIC: "BUMPMAP"					"0..1"
+// STATIC: "BUMPMAP2"					"0..1"
+// STATIC: "BUMPMAP3"					"0..1"
+// STATIC: "BUMPMAP4"					"0..1"
+// STATIC: "CUBEMAP"					"0..1"
+// STATIC: "DETAILTEXTURE"				"0..1"
+
+// DYNAMIC: "PIXELFOGTYPE"				"0..1"
+// DYNAMIC: "WRITE_DEPTH_TO_DESTALPHA"	"0..1"	[ps20b]
+// DYNAMIC: "WRITE_DEPTH_TO_DESTALPHA"	"0..0"	[ps20]
+
+#include "common_ps_fxc.h"
+#include "common_lightmappedgeneric_fxc.h"
+
+const float4 g_EnvmapTint_BaseAlphaMask	: register( c0 ); // rgb = tint, a = baseAlphaEnvmapMask
+const float4 g_EnvmapParams				: register( c1 ); // x = contrast, y = saturation, z = 1 - fresnel, w = fresnel
+const float4 g_Tex2Params				: register( c2 ); // x = lumStart, y = lumEnd, z = blendStart, w = blendEnd
+const float4 g_Tex3Params				: register( c3 ); // x = lumStart, y = lumEnd, z = blendStart, w = blendEnd
+const float4 g_Tex4Params				: register( c4 ); // x = lumStart, y = lumEnd, z = blendStart, w = blendEnd
+const float4 g_BumpBlendFactors			: register( c5 ); // x = tex2, y = tex3, z = tex4, w = normalMapAlphaEnvmapMask
+const float4 g_DetailBlendFactors		: register( c6 ); // x = df1, y = df2, z = df3, w = df4
+const float4 g_DetailTint_Mode			: register( c7 ); // rgb = detailTint, w = detailBlendMode
+const float3 g_EyePos					: register( c10 );
+const float4 g_FogParams				: register( c11 );
+const float4 g_TintValuesAndLightmapScale : register( c12 );
+
+sampler BaseTextureSampler	: register( s0 );
+sampler LightmapSampler		: register( s1 );
+sampler BaseTextureSampler2	: register( s2 );
+sampler BaseTextureSampler3	: register( s3 );
+sampler BaseTextureSampler4	: register( s4 );
+#if BUMPMAP
+sampler BumpmapSampler		: register( s5 );
+#endif
+#if BUMPMAP2
+sampler BumpmapSampler2		: register( s6 );
+#endif
+#if BUMPMAP3
+sampler BumpmapSampler3		: register( s7 );
+#endif
+#if BUMPMAP4
+sampler BumpmapSampler4		: register( s8 );
+#endif
+#if CUBEMAP
+sampler EnvmapSampler		: register( s9 );
+#endif
+#if DETAILTEXTURE
+sampler DetailSampler		: register( s10 );
+#endif
+
+struct PS_INPUT
+{
+	float4 baseTexCoord12			: TEXCOORD0;
+	float4 baseTexCoord34			: TEXCOORD1;
+// CENTROID: TEXCOORD2
+	float4 lightmapTexCoord1And2	: TEXCOORD2;
+// CENTROID: TEXCOORD3
+	float4 lightmapTexCoord3_detail	: TEXCOORD3;
+	float4 worldPos_projPosZ		: TEXCOORD4;
+#if CUBEMAP
+	float3x3 tangentSpaceTranspose	: TEXCOORD5; // TEXCOORD5, 6, 7
+#endif
+	float4 vWeights					: COLOR0;
+	float4 vFogFactor				: COLOR1;
+};
+
+#if !defined( SHADER_MODEL_PS_2_0 )
+float CalcCSGOLayerBlend( float weight, float lum, float4 p )
+{
+	float lumT = saturate( ( lum - p.x ) / max( p.y - p.x, 0.005f ) );
+	float effStart = lumT * p.z;
+	float effEnd = max( p.w, effStart + 0.02f );
+	float b = saturate( ( weight - effStart ) / max( effEnd - effStart, 0.01f ) );
+	return b * b * ( 3.0f - 2.0f * b );
+}
+#endif
+
+float4 main( PS_INPUT i ) : COLOR
+{
+	float4 base1 = tex2D( BaseTextureSampler,  i.baseTexCoord12.xy );
+	float4 base2 = tex2D( BaseTextureSampler2, i.baseTexCoord12.zw );
+	float4 base3 = tex2D( BaseTextureSampler3, i.baseTexCoord34.xy );
+	float4 base4 = tex2D( BaseTextureSampler4, i.baseTexCoord34.zw );
+
+	float4 w = i.vWeights;
+#if defined( SHADER_MODEL_PS_2_0 )
+	float b2 = w.g;
+	float b3 = w.b;
+	float b4 = w.a;
+	float4 albedo = base1 * w.r + base2 * w.g + base3 * w.b + base4 * w.a;
+#else
+	float wSum = dot( w, float4( 1.0f, 1.0f, 1.0f, 1.0f ) );
+	if ( wSum < 0.001f )
+	{
+		w = float4( 1.0f, 0.0f, 0.0f, 0.0f );
+	}
+	else
+	{
+		w /= wSum;
+	}
+
+	// Sequential simplex-normalized relative weights guarantee smooth, bleed-free transitions
+	// across ALL layer pairs (1<->2, 1<->3, 1<->4, 2<->3, 2<->4, 3<->4) and multi-way corners.
+	float w2_rel = w.g / max( w.r + w.g, 0.0001f );
+	float w3_rel = w.b / max( w.r + w.g + w.b, 0.0001f );
+	float w4_rel = w.a;
+
+	const float3 cLumVec = float3( 0.30f, 0.59f, 0.11f );
+	float b2 = CalcCSGOLayerBlend( w2_rel, dot( base1.rgb, cLumVec ), g_Tex2Params );
+	float4 albedo = lerp( base1, base2, b2 );
+
+	float b3 = CalcCSGOLayerBlend( w3_rel, dot( albedo.rgb, cLumVec ), g_Tex3Params );
+	albedo = lerp( albedo, base3, b3 );
+
+	float b4 = CalcCSGOLayerBlend( w4_rel, dot( albedo.rgb, cLumVec ), g_Tex4Params );
+	albedo = lerp( albedo, base4, b4 );
+#endif
+
+#if DETAILTEXTURE && !defined( SHADER_MODEL_PS_2_0 )
+	float4 detailColor = tex2D( DetailSampler, i.lightmapTexCoord3_detail.zw );
+	float flDetailFactor = lerp( g_DetailBlendFactors.x, g_DetailBlendFactors.y, b2 );
+	flDetailFactor = lerp( flDetailFactor, g_DetailBlendFactors.z, b3 );
+	flDetailFactor = lerp( flDetailFactor, g_DetailBlendFactors.w, b4 );
+	// Default CS:GO detail blend (mod2x scaled by per-layer detailblendfactor)
+	albedo.rgb *= lerp( float3( 1.0f, 1.0f, 1.0f ), detailColor.rgb * g_DetailTint_Mode.rgb * 2.0f, saturate( flDetailFactor ) );
+#endif
+
+	// Normal blending
+	float4 vNormal = float4( 0.0f, 0.0f, 1.0f, 1.0f );
+#if BUMPMAP
+	vNormal = tex2D( BumpmapSampler, i.baseTexCoord12.xy );
+	vNormal.xyz = vNormal.xyz * 2.0f - 1.0f;
+#endif
+#if !defined( SHADER_MODEL_PS_2_0 )
+#if BUMPMAP2
+	float4 vNormal2 = tex2D( BumpmapSampler2, i.baseTexCoord12.zw );
+	vNormal2.xyz = vNormal2.xyz * 2.0f - 1.0f;
+	vNormal = lerp( vNormal, vNormal2, b2 );
+#else
+	vNormal.xyz = lerp( vNormal.xyz, float3( 0.0f, 0.0f, 1.0f ), b2 * ( 1.0f - g_BumpBlendFactors.x ) );
+#endif
+#if BUMPMAP3
+	float4 vNormal3 = tex2D( BumpmapSampler3, i.baseTexCoord34.xy );
+	vNormal3.xyz = vNormal3.xyz * 2.0f - 1.0f;
+	vNormal = lerp( vNormal, vNormal3, b3 );
+#else
+	vNormal.xyz = lerp( vNormal.xyz, float3( 0.0f, 0.0f, 1.0f ), b3 * ( 1.0f - g_BumpBlendFactors.y ) );
+#endif
+#if BUMPMAP4
+	float4 vNormal4 = tex2D( BumpmapSampler4, i.baseTexCoord34.zw );
+	vNormal4.xyz = vNormal4.xyz * 2.0f - 1.0f;
+	vNormal = lerp( vNormal, vNormal4, b4 );
+#else
+	vNormal.xyz = lerp( vNormal.xyz, float3( 0.0f, 0.0f, 1.0f ), b4 * ( 1.0f - g_BumpBlendFactors.z ) );
+#endif
+#if BUMPMAP || BUMPMAP2 || BUMPMAP3 || BUMPMAP4
+	vNormal.xyz = normalize( vNormal.xyz );
+#endif
+#endif
+
+	// Lightmap sampling (3-basis bumped when any bumpmap is present, flat otherwise)
+	float3 diffuseLighting;
+#if ( BUMPMAP || BUMPMAP2 || BUMPMAP3 || BUMPMAP4 ) && !defined( SHADER_MODEL_PS_2_0 )
+	float3 lm1 = LightMapSample( LightmapSampler, i.lightmapTexCoord1And2.xy );
+	float3 lm2 = LightMapSample( LightmapSampler, i.lightmapTexCoord1And2.zw );
+	float3 lm3 = LightMapSample( LightmapSampler, i.lightmapTexCoord3_detail.xy );
+	float3 dp;
+	dp.x = saturate( dot( vNormal.xyz, bumpBasis[0] ) );
+	dp.y = saturate( dot( vNormal.xyz, bumpBasis[1] ) );
+	dp.z = saturate( dot( vNormal.xyz, bumpBasis[2] ) );
+	dp *= dp;
+	float sum = max( dot( dp, float3( 1.0f, 1.0f, 1.0f ) ), 0.001f );
+	diffuseLighting = ( dp.x * lm1 + dp.y * lm2 + dp.z * lm3 ) * ( g_TintValuesAndLightmapScale.rgb / sum );
+#else
+	float3 lm1 = LightMapSample( LightmapSampler, i.lightmapTexCoord1And2.xy );
+	diffuseLighting = lm1 * g_TintValuesAndLightmapScale.rgb;
+#endif
+
+	float3 result = albedo.rgb * diffuseLighting;
+
+#if CUBEMAP && !defined( SHADER_MODEL_PS_2_0 )
+	float3 worldSpaceNormal = mul( vNormal.xyz, i.tangentSpaceTranspose );
+	float3 worldVertToEye = g_EyePos - i.worldPos_projPosZ.xyz;
+	float3 reflectVect = CalcReflectionVectorUnnormalized( worldSpaceNormal, worldVertToEye );
+
+	float3 eyeVect = normalize( worldVertToEye );
+	float fresnel = 1.0f - saturate( dot( worldSpaceNormal, eyeVect ) );
+	fresnel = pow( fresnel, 5.0f );
+	fresnel = fresnel * g_EnvmapParams.z + g_EnvmapParams.w;
+
+	float specMask = 1.0f;
+	specMask *= lerp( 1.0f, 1.0f - albedo.a, g_EnvmapTint_BaseAlphaMask.a );
+	specMask *= lerp( 1.0f, vNormal.a, g_BumpBlendFactors.w );
+
+	float3 specularLighting = ENV_MAP_SCALE * texCUBE( EnvmapSampler, reflectVect ).rgb;
+	specularLighting *= specMask * g_EnvmapTint_BaseAlphaMask.rgb;
+	float3 specSq = specularLighting * specularLighting;
+	specularLighting = lerp( specularLighting, specSq, g_EnvmapParams.x );
+	float3 grey = dot( specularLighting, float3( 0.299f, 0.587f, 0.114f ) );
+	specularLighting = lerp( grey, specularLighting, g_EnvmapParams.y );
+	specularLighting *= fresnel;
+	result += specularLighting;
+#endif
+
+	float fogFactor = CalcPixelFogFactor( PIXELFOGTYPE, g_FogParams, g_EyePos.z, i.worldPos_projPosZ.z, i.worldPos_projPosZ.w );
+	bool bWriteDepthToAlpha = false;
+#if defined( SHADER_MODEL_PS_2_B )
+	bWriteDepthToAlpha = ( WRITE_DEPTH_TO_DESTALPHA != 0 );
+#endif
+	return FinalOutput( float4( result, 1.0f ), fogFactor, PIXELFOGTYPE, TONEMAP_SCALE_LINEAR, bWriteDepthToAlpha, i.worldPos_projPosZ.w );
+}

@@ -29,6 +29,12 @@ public:
 void RecvProxy_UtlVectorLength( const CRecvProxyData *pData, void *pStruct, void *pOut )
 {
 	CRecvPropExtra_UtlVector *pExtra = (CRecvPropExtra_UtlVector*)pData->m_pRecvProp->GetExtraData();
+	if ( pData->m_Value.m_Int < 0 || pData->m_Value.m_Int > pExtra->m_nMaxElements )
+	{
+		Error( "RecvProxy_UtlVectorLength: received invalid UtlVector length %d (allowed [0, %d])\n",
+			pData->m_Value.m_Int, pExtra->m_nMaxElements );
+		return;
+	}
 	pExtra->m_ResizeFn( pStruct, pExtra->m_Offset, pData->m_Value.m_Int );
 }
 

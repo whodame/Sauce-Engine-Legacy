@@ -43,6 +43,48 @@ public:
 		m_bMULTITEXTURE = true;
 #endif
 	}
+private:
+	int m_nFLOWMAP;
+#ifdef _DEBUG
+	bool m_bFLOWMAP;
+#endif
+public:
+	void SetFLOWMAP( int i )
+	{
+		Assert( i >= 0 && i <= 1 );
+		m_nFLOWMAP = i;
+#ifdef _DEBUG
+		m_bFLOWMAP = true;
+#endif
+	}
+	void SetFLOWMAP( bool i )
+	{
+		m_nFLOWMAP = i ? 1 : 0;
+#ifdef _DEBUG
+		m_bFLOWMAP = true;
+#endif
+	}
+private:
+	int m_nLIGHTMAPWATERFOG;
+#ifdef _DEBUG
+	bool m_bLIGHTMAPWATERFOG;
+#endif
+public:
+	void SetLIGHTMAPWATERFOG( int i )
+	{
+		Assert( i >= 0 && i <= 1 );
+		m_nLIGHTMAPWATERFOG = i;
+#ifdef _DEBUG
+		m_bLIGHTMAPWATERFOG = true;
+#endif
+	}
+	void SetLIGHTMAPWATERFOG( bool i )
+	{
+		m_nLIGHTMAPWATERFOG = i ? 1 : 0;
+#ifdef _DEBUG
+		m_bLIGHTMAPWATERFOG = true;
+#endif
+	}
 public:
 	water_vs20_Static_Index( )
 	{
@@ -54,19 +96,25 @@ public:
 		m_bMULTITEXTURE = false;
 #endif // _DEBUG
 		m_nMULTITEXTURE = 0;
+#ifdef _DEBUG
+		m_bFLOWMAP = false;
+#endif // _DEBUG
+		m_nFLOWMAP = 0;
+#ifdef _DEBUG
+		m_bLIGHTMAPWATERFOG = false;
+#endif // _DEBUG
+		m_nLIGHTMAPWATERFOG = 0;
 	}
 	int GetIndex()
 	{
-		// Asserts to make sure that we aren't using any skipped combinations.
-		// Asserts to make sure that we are setting all of the combination vars.
 #ifdef _DEBUG
-		bool bAllStaticVarsDefined = m_bBASETEXTURE && m_bMULTITEXTURE;
+		bool bAllStaticVarsDefined = m_bBASETEXTURE && m_bMULTITEXTURE && m_bFLOWMAP && m_bLIGHTMAPWATERFOG;
 		Assert( bAllStaticVarsDefined );
 #endif // _DEBUG
-		return ( 1 * m_nBASETEXTURE ) + ( 2 * m_nMULTITEXTURE ) + 0;
+		return ( 1 * m_nBASETEXTURE ) + ( 2 * m_nMULTITEXTURE ) + ( 4 * m_nFLOWMAP ) + ( 8 * m_nLIGHTMAPWATERFOG ) + 0;
 	}
 };
-#define shaderStaticTest_water_vs20 vsh_forgot_to_set_static_BASETEXTURE + vsh_forgot_to_set_static_MULTITEXTURE + 0
+#define shaderStaticTest_water_vs20 vsh_forgot_to_set_static_BASETEXTURE + vsh_forgot_to_set_static_MULTITEXTURE + vsh_forgot_to_set_static_FLOWMAP + vsh_forgot_to_set_static_LIGHTMAPWATERFOG + 0
 class water_vs20_Dynamic_Index
 {
 public:
@@ -75,8 +123,6 @@ public:
 	}
 	int GetIndex()
 	{
-		// Asserts to make sure that we aren't using any skipped combinations.
-		// Asserts to make sure that we are setting all of the combination vars.
 #ifdef _DEBUG
 #endif // _DEBUG
 		return 0;

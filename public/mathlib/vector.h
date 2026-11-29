@@ -1553,6 +1553,7 @@ public:
 	inline Quaternion(RadianEuler const &angle);	// evil auto type promotion!!!
 
 	inline void Init(vec_t ix=0.0f, vec_t iy=0.0f, vec_t iz=0.0f, vec_t iw=0.0f)	{ x = ix; y = iy; z = iz; w = iw; }
+	inline void ScriptInit(vec_t ix, vec_t iy, vec_t iz, vec_t iw)				{ Init( ix, iy, iz, iw ); }
 
 	bool IsValid() const;
 	void Invalidate();

@@ -95,6 +95,7 @@ ConVar r_proplightingfromdisk( "r_proplightingfromdisk", "1", FCVAR_CHEAT, "0=Of
 static ConVar r_itemblinkmax( "r_itemblinkmax", ".3", FCVAR_CHEAT );
 static ConVar r_itemblinkrate( "r_itemblinkrate", "4.5", FCVAR_CHEAT );
 static ConVar r_proplightingpooling( "r_proplightingpooling", "-1.0", FCVAR_CHEAT, "0 - off, 1 - static prop color meshes are allocated from a single shared vertex buffer (on hardware that supports stream offset)" );
+ConVar r_staticprop_bump_vertexlighting( "r_staticprop_bump_vertexlighting", "1", FCVAR_NONE, "Enable baked per-vertex static lighting (1-color and CS:GO 3-basis) on bumpmapped static props." );
 
 //-----------------------------------------------------------------------------
 // StudioRender config 
@@ -131,7 +132,7 @@ void UpdateStudioRenderConfig( void )
 	s_StudioRenderConfig.fEyeShiftY = r_eyeshift_y.GetFloat();
 	s_StudioRenderConfig.fEyeShiftZ = r_eyeshift_z.GetFloat();
 	s_StudioRenderConfig.fEyeSize = r_eyesize.GetFloat();	
-	if ( IsPC() && ( mat_softwareskin.GetInt() || ShouldDrawInWireFrameMode() ) )
+	if ( IsPC() && ( mat_softwareskin.GetInt() || ( ShouldDrawInWireFrameMode() && g_pMaterialSystemHardwareConfig->GetDXSupportLevel() < 90 ) ) )
 	{
 		s_StudioRenderConfig.bSoftwareSkin = true;
 	}
@@ -640,6 +641,7 @@ struct colormeshparams_t
 {
 	int					m_nMeshes;
 	int					m_nTotalVertexes;
+	int					m_nLightingComponents; // 1 = 4-byte VERTEX_SPECULAR, 3 = 12-byte CS:GO 3-basis (VERTEX_NORMAL)
 	// Given memory alignment (VBs must be 4-KB aligned on X360, for example), it can be more efficient
 	// to allocate many color meshes out of a single shared vertex buffer (using vertex 'stream offset')
 	IPooledVBAllocator *m_pPooledVBAllocator;
@@ -719,7 +721,9 @@ public:
 		data->m_hAsyncControlTexel = NULL;
 		data->m_fnHandle = params.m_fnHandle;
 		
-		data->m_nTotalSize = params.m_nMeshes * sizeof( IMesh* ) + params.m_nTotalVertexes * 4;
+		int nComponents = ( params.m_nLightingComponents == 3 ) ? 3 : 1;
+		data->m_nLightingComponents = nComponents;
+		data->m_nTotalSize = params.m_nMeshes * sizeof( IMesh* ) + params.m_nTotalVertexes * 4 * nComponents;
 		data->m_nMeshes = params.m_nMeshes;
 		data->m_pMeshInfos = new ColorMeshInfo_t[params.m_nMeshes];
 		Q_memset( data->m_pMeshInfos, 0, params.m_nMeshes*sizeof( ColorMeshInfo_t ) );
@@ -730,7 +734,7 @@ public:
 	
 		for ( int i=0; i<params.m_nMeshes; i++ )
 		{
-			VertexFormat_t vertexFormat = VERTEX_SPECULAR;
+			VertexFormat_t vertexFormat = ( nComponents == 3 ) ? VERTEX_NORMAL : VERTEX_SPECULAR;
 
 			data->m_pMeshInfos[i].m_pMesh				= NULL;
 			data->m_pMeshInfos[i].m_pPooledVBAllocator	= params.m_pPooledVBAllocator;
@@ -783,11 +787,13 @@ public:
 
 	static unsigned int EstimatedSize( const colormeshparams_t &params )
 	{
-		// each vertex is a 4 byte color
-		return params.m_nMeshes * sizeof( IMesh* ) + params.m_nTotalVertexes * 4;
+		// each vertex is 4 bytes per lighting component (1 = 4B, 3-basis = 12B)
+		int nComponents = ( params.m_nLightingComponents == 3 ) ? 3 : 1;
+		return params.m_nMeshes * sizeof( IMesh* ) + params.m_nTotalVertexes * 4 * nComponents;
 	}
 
 	int					m_nMeshes;
+	int					m_nLightingComponents;
 	ColorMeshInfo_t		*m_pMeshInfos;
 	unsigned char		**m_ppTargets;
 	unsigned int		m_nTotalSize;
@@ -909,10 +915,12 @@ private:
 
 	enum ModelInstanceFlags_t
 	{
-		MODEL_INSTANCE_HAS_STATIC_LIGHTING    = 0x1,
-		MODEL_INSTANCE_HAS_DISKCOMPILED_COLOR = 0x2,
-		MODEL_INSTANCE_DISKCOMPILED_COLOR_BAD = 0x4,
-		MODEL_INSTANCE_HAS_COLOR_DATA		  = 0x8
+		MODEL_INSTANCE_HAS_STATIC_LIGHTING       = 0x1,
+		MODEL_INSTANCE_HAS_DISKCOMPILED_COLOR    = 0x2,
+		MODEL_INSTANCE_DISKCOMPILED_COLOR_BAD    = 0x4,
+		MODEL_INSTANCE_HAS_COLOR_DATA            = 0x8,
+		MODEL_INSTANCE_DISKCOMPILED_COLOR_3BASIS = 0x10,
+		MODEL_INSTANCE_DISKCOMPILED_COLOR_ALT    = 0x20,
 	};
 
 	struct ModelInstance_t
@@ -954,7 +962,7 @@ private:
 	void ProtectColorDataIfQueued( DataCacheHandle_t );
 
 	void ValidateStaticPropColorData( ModelInstanceHandle_t handle );
-	bool LoadStaticPropColorData( IHandleEntity *pProp, DataCacheHandle_t colorMeshHandle, studiohwdata_t *pStudioHWData );
+	bool LoadStaticPropColorData( IHandleEntity *pProp, DataCacheHandle_t colorMeshHandle, studiohwdata_t *pStudioHWData, bool bUseAltFilename = false );
 
 	// Returns true if the model instance is valid
 	bool IsModelInstanceValid( ModelInstanceHandle_t handle );
@@ -2118,10 +2126,11 @@ void CModelRender::DrawModelExecute( const DrawModelState_t &state, const ModelR
 
 	// OPTIMIZE: Try to precompute part of this mess once a frame at the very least.
 	bool bUsesBumpmapping = ( g_pMaterialSystemHardwareConfig->GetDXSupportLevel() >= 80 ) && ( pInfo.pModel->flags & MODELFLAG_STUDIOHDR_USES_BUMPMAPPING );
+	bool bAllowBumpedStaticLighting = r_staticprop_bump_vertexlighting.GetBool() && ( g_pMaterialSystemHardwareConfig->GetDXSupportLevel() >= 90 );
 
 	bool bStaticLighting = ( state.m_drawFlags & STUDIORENDER_DRAW_STATIC_LIGHTING ) &&
 								( state.m_pStudioHdr->flags & STUDIOHDR_FLAGS_STATIC_PROP ) && 
-								( !bUsesBumpmapping ) && 
+								( !bUsesBumpmapping || bAllowBumpedStaticLighting ) && 
 								( pInfo.instance != MODEL_INSTANCE_INVALID ) &&
 								g_pMaterialSystemHardwareConfig->SupportsColorOnSecondStream();
 
@@ -2589,10 +2598,11 @@ int	CModelRender::DrawModelExStaticProp( ModelRenderInfo_t &pInfo )
 
 	// OPTIMIZE: Try to precompute part of this mess once a frame at the very least.
 	bool bUsesBumpmapping = ( g_pMaterialSystemHardwareConfig->GetDXSupportLevel() >= 80 ) && ( pInfo.pModel->flags & MODELFLAG_STUDIOHDR_USES_BUMPMAPPING );
+	bool bAllowBumpedStaticLighting = r_staticprop_bump_vertexlighting.GetBool() && ( g_pMaterialSystemHardwareConfig->GetDXSupportLevel() >= 90 );
 
 	bool bStaticLighting = (( drawFlags & STUDIORENDER_DRAW_STATIC_LIGHTING ) &&
 		( state.m_pStudioHdr->flags & STUDIOHDR_FLAGS_STATIC_PROP ) && 
-		( !bUsesBumpmapping ) && 
+		( !bUsesBumpmapping || bAllowBumpedStaticLighting ) && 
 		( pInfo.instance != MODEL_INSTANCE_INVALID ) &&
 		g_pMaterialSystemHardwareConfig->SupportsColorOnSecondStream() );
 
@@ -2862,7 +2872,8 @@ int CModelRender::DrawStaticPropArrayFast( StaticPropRenderInfo_t *pProps, int c
 		modelList[i].lodStart = lodStart;
 		modelList[i].lodCount = modelList[i].pStudioHWData ? modelList[i].pStudioHWData->m_NumLODs : 0;
 		bool bBumpMapped = (flags & MODELFLAG_STUDIOHDR_USES_BUMPMAPPING) != 0;
-		modelList[i].bStaticLighting = (( modelList[i].pStudioHdr->flags & STUDIOHDR_FLAGS_STATIC_PROP ) != 0) && !bBumpMapped;
+		bool bAllowBumpedStaticLighting = r_staticprop_bump_vertexlighting.GetBool() && ( g_pMaterialSystemHardwareConfig->GetDXSupportLevel() >= 90 );
+		modelList[i].bStaticLighting = (( modelList[i].pStudioHdr->flags & STUDIOHDR_FLAGS_STATIC_PROP ) != 0) && ( !bBumpMapped || bAllowBumpedStaticLighting );
 		modelList[i].bVertexLit = ( flags & MODELFLAG_VERTEXLIT ) != 0;
 		modelList[i].bNeedsCubemap = ( flags & MODELFLAG_STUDIOHDR_USES_ENV_CUBEMAP ) != 0;
 
@@ -3294,9 +3305,11 @@ void CModelRender::InitColormeshParams( ModelInstance_t &instance, studiohwdata_
 {
 	pColorMeshParams->m_nMeshes = 0;
 	pColorMeshParams->m_nTotalVertexes = 0;
+	pColorMeshParams->m_nLightingComponents = ( instance.m_nFlags & MODEL_INSTANCE_DISKCOMPILED_COLOR_3BASIS ) ? 3 : 1;
 	pColorMeshParams->m_pPooledVBAllocator = NULL;
 
 	if ( ( instance.m_nFlags & MODEL_INSTANCE_HAS_DISKCOMPILED_COLOR ) &&
+		( pColorMeshParams->m_nLightingComponents == 1 ) &&
 		g_pMaterialSystemHardwareConfig->SupportsStreamOffset() &&
 		 ( r_proplightingpooling.GetInt() == 1 ) )
 	{
@@ -3637,13 +3650,17 @@ void CModelRender::ValidateStaticPropColorData( ModelInstanceHandle_t handle )
 	// fetch the header
 	CUtlBuffer utlBuf;
 	char fileName[MAX_PATH];
+	char altFileName[MAX_PATH];
+	int nPropIndex = StaticPropMgr()->GetStaticPropIndex( pProp );
 	if ( !g_pMaterialSystemHardwareConfig->GetHDREnabled() || g_bBakedPropLightingNoSeparateHDR )
 	{
-		Q_snprintf( fileName, sizeof( fileName ), "sp_%d%s.vhv", StaticPropMgr()->GetStaticPropIndex( pProp ), GetPlatformExt() );
+		Q_snprintf( fileName, sizeof( fileName ), "sp_%d%s.vhv", nPropIndex, GetPlatformExt() );
+		Q_snprintf( altFileName, sizeof( altFileName ), "sp_hdr_%d%s.vhv", nPropIndex, GetPlatformExt() );
 	}
 	else
 	{
-		Q_snprintf( fileName, sizeof( fileName ), "sp_hdr_%d%s.vhv", StaticPropMgr()->GetStaticPropIndex( pProp ), GetPlatformExt() );
+		Q_snprintf( fileName, sizeof( fileName ), "sp_hdr_%d%s.vhv", nPropIndex, GetPlatformExt() );
+		Q_snprintf( altFileName, sizeof( altFileName ), "sp_%d%s.vhv", nPropIndex, GetPlatformExt() );
 	}
 
 	if ( IsX360()  )
@@ -3659,19 +3676,60 @@ void CModelRender::ValidateStaticPropColorData( ModelInstanceHandle_t handle )
 		}
 	}
 
-	if ( !g_pFileSystem->ReadFile( fileName, "GAME", utlBuf, sizeof( HardwareVerts::FileHeader_t ), 0 ) )
+	// Remember per-map whether the alternate prefix (e.g. sp_hdr_ when LDR is active on a CS:GO HDR-only map)
+	// succeeded first, so we avoid thousands of failed ReadFile lookups during map load.
+	static worldbrushdata_t *s_pCachedVhvWorld = NULL;
+	static bool s_bCachedVhvPreferAlt = false;
+	if ( s_pCachedVhvWorld != host_state.worldbrush )
 	{
-		// not available
-		return;
+		s_pCachedVhvWorld = host_state.worldbrush;
+		s_bCachedVhvPreferAlt = false;
+	}
+
+	bool bUsedAltFilename = false;
+	if ( s_bCachedVhvPreferAlt )
+	{
+		if ( g_pFileSystem->ReadFile( altFileName, "GAME", utlBuf, sizeof( HardwareVerts::FileHeader_t ), 0 ) )
+		{
+			V_strncpy( fileName, altFileName, sizeof( fileName ) );
+			bUsedAltFilename = true;
+		}
+		else if ( !g_pFileSystem->ReadFile( fileName, "GAME", utlBuf, sizeof( HardwareVerts::FileHeader_t ), 0 ) )
+		{
+			return;
+		}
+	}
+	else
+	{
+		if ( !g_pFileSystem->ReadFile( fileName, "GAME", utlBuf, sizeof( HardwareVerts::FileHeader_t ), 0 ) )
+		{
+			// Fallback to alternate HDR/LDR filename (e.g. CS:GO HDR-only maps or non-separate HDR pakfiles)
+			if ( !g_pFileSystem->ReadFile( altFileName, "GAME", utlBuf, sizeof( HardwareVerts::FileHeader_t ), 0 ) )
+			{
+				return;
+			}
+			V_strncpy( fileName, altFileName, sizeof( fileName ) );
+			bUsedAltFilename = true;
+			s_bCachedVhvPreferAlt = true;
+		}
 	}
 
 	studiohdr_t *pStudioHdr = g_pMDLCache->GetStudioHdr( pInstance->m_pModel->studio );
 
 	HardwareVerts::FileHeader_t *pVhvHdr = (HardwareVerts::FileHeader_t *)utlBuf.Base();
+	bool bValidVertexSize = ( pVhvHdr->m_nVertexSize == 4 ) || ( pVhvHdr->m_nVertexSize == 12 ) || ( pVhvHdr->m_nVertexSize == 16 );
 	if ( pVhvHdr->m_nVersion != VHV_VERSION || 
 		pVhvHdr->m_nChecksum != (unsigned int)pStudioHdr->checksum || 
-		pVhvHdr->m_nVertexSize != 4 )
+		!bValidVertexSize )
 	{
+		static int s_nVhvMismatchLogs = 0;
+		if ( s_nVhvMismatchLogs < 5 )
+		{
+			++s_nVhvMismatchLogs;
+			Msg( "[StaticPropVHV] Rejected %s: ver=%d(exp %d) chk=0x%08X(mdl 0x%08X) vsize=%u flags=0x%08X\n",
+				fileName, pVhvHdr->m_nVersion, VHV_VERSION, pVhvHdr->m_nChecksum, (unsigned int)pStudioHdr->checksum,
+				pVhvHdr->m_nVertexSize, pVhvHdr->m_nVertexFlags );
+		}
 		// out of sync
 		// mark for debug visualization
 		pInstance->m_nFlags |= MODEL_INSTANCE_DISKCOMPILED_COLOR_BAD;
@@ -3679,8 +3737,144 @@ void CModelRender::ValidateStaticPropColorData( ModelInstanceHandle_t handle )
 	}
 
 	// async callback can safely stream data into targets
-	pInstance->m_nFlags &= ~MODEL_INSTANCE_DISKCOMPILED_COLOR_BAD;
+	pInstance->m_nFlags &= ~( MODEL_INSTANCE_DISKCOMPILED_COLOR_BAD | MODEL_INSTANCE_DISKCOMPILED_COLOR_3BASIS | MODEL_INSTANCE_DISKCOMPILED_COLOR_ALT );
 	pInstance->m_nFlags |= MODEL_INSTANCE_HAS_DISKCOMPILED_COLOR;
+	if ( pVhvHdr->m_nVertexSize == 12 || pVhvHdr->m_nVertexSize == 16 )
+	{
+		pInstance->m_nFlags |= MODEL_INSTANCE_DISKCOMPILED_COLOR_3BASIS;
+	}
+	if ( bUsedAltFilename )
+	{
+		pInstance->m_nFlags |= MODEL_INSTANCE_DISKCOMPILED_COLOR_ALT;
+	}
+}
+
+static ConVar r_staticprop_csgo_sun_recombine( "r_staticprop_csgo_sun_recombine", "1", 0, "Recombine CS:GO CSM direct sunlight stored in 3-basis VHV alpha channel into static prop RGB" );
+
+// Precomputed byte -> linear and linear -> byte LUTs initialized once at DLL load
+// (file-scope for thread-safety with /Zc:threadSafeInit-, 4096 entries = exact to <0.5/255, zero powf() per vertex).
+// linear = pow(2.0, 2.2) * pow(byte / 255.0, 2.2)
+static const float kCSGOSunOverbrightLin = 4.5947934f;
+static const float kCSGOSunInvOverbrightLin = 1.0f / 4.5947934f;
+static const float kCSGOSunInvGamma = 1.0f / 2.2f;
+static const int kCSGOSunLinToByteSize = 4096;
+
+struct CSGOSunRecombineLut_t
+{
+	float byteToLin[256];
+	unsigned char linToByte[kCSGOSunLinToByteSize + 1];
+	CSGOSunRecombineLut_t()
+	{
+		for ( int k = 0; k < 256; ++k )
+		{
+			byteToLin[k] = kCSGOSunOverbrightLin * powf( (float)k / 255.0f, 2.2f );
+		}
+		for ( int k = 0; k <= kCSGOSunLinToByteSize; ++k )
+		{
+			float norm = (float)k / (float)kCSGOSunLinToByteSize;
+			float enc = powf( norm, kCSGOSunInvGamma );
+			linToByte[k] = (unsigned char)clamp( (int)( enc * 255.0f + 0.5f ), 0, 255 );
+		}
+	}
+};
+static const CSGOSunRecombineLut_t s_CSGOSunRecombineLut;
+
+// CS:GO VRAD splits direct emit_skylight sun out of 3-basis static prop VHV RGB and stores
+// per-basis sun contribution (dot(L_ts, B_b) / sqrt(3) * visibility) in each basis's alpha byte
+// for its Cascaded Shadow Map shader. Since HL2 does not run CSM, recombine that baked direct
+// sunlight back into the 3-basis RGB so sunlit static props match surrounding world lightmaps.
+static void RecombineCSGOStaticPropSun( unsigned char *pOutBGRA3, int numVertexes )
+{
+	if ( !r_staticprop_csgo_sun_recombine.GetBool() || !pOutBGRA3 || numVertexes <= 0 )
+		return;
+
+	worldbrushdata_t *pBrush = host_state.worldbrush;
+	if ( !pBrush || !pBrush->worldlights || pBrush->numworldlights <= 0 )
+		return;
+
+	// Cache primary emit_skylight (sun) intensity once per loaded worldbrush instead of scanning
+	// thousands of worldlights for every single static prop mesh.
+	static worldbrushdata_t *s_pCachedSunBrush = NULL;
+	static Vector s_vecCachedSunIntensity( 0.0f, 0.0f, 0.0f );
+	static bool s_bCachedFoundSun = false;
+	if ( s_pCachedSunBrush != pBrush )
+	{
+		Vector vecSun( 0.0f, 0.0f, 0.0f );
+		bool bFound = false;
+		for ( int i = 0; i < pBrush->numworldlights; ++i )
+		{
+			const dworldlight_t &wl = pBrush->worldlights[i];
+			if ( wl.type == emit_skylight &&
+				 ( wl.intensity.x > 0.001f || wl.intensity.y > 0.001f || wl.intensity.z > 0.001f ) )
+			{
+				vecSun = wl.intensity;
+				bFound = true;
+				break;
+			}
+		}
+		s_vecCachedSunIntensity = vecSun;
+		s_bCachedFoundSun = bFound;
+		s_pCachedSunBrush = pBrush;
+	}
+	if ( !s_bCachedFoundSun )
+		return;
+
+	// Verify this mesh uses CS:GO sun-in-alpha (non-zero RGB, and alpha is neither all-0 nor all-255).
+	// This skips fully shadowed props (all A==0), dummy (0,0,0,255) skybox VHVs, and non-CS:GO VHVs (all A==255).
+	bool bHasNonZeroRGB = false;
+	bool bHasAlphaAboveZero = false;
+	bool bHasAlphaBelow255 = false;
+	const int nTotalColors = numVertexes * 3;
+	for ( int i = 0; i < nTotalColors; ++i )
+	{
+		const unsigned char *c = pOutBGRA3 + i * 4;
+		if ( c[0] | c[1] | c[2] )
+			bHasNonZeroRGB = true;
+		if ( c[3] > 0 )
+			bHasAlphaAboveZero = true;
+		if ( c[3] < 255 )
+			bHasAlphaBelow255 = true;
+		if ( bHasNonZeroRGB && bHasAlphaAboveZero && bHasAlphaBelow255 )
+			break;
+	}
+	if ( !( bHasNonZeroRGB && bHasAlphaAboveZero && bHasAlphaBelow255 ) )
+		return;
+
+	const float *pByteToLin = s_CSGOSunRecombineLut.byteToLin;
+	const unsigned char *pLinToByte = s_CSGOSunRecombineLut.linToByte;
+
+	const float sunR = s_vecCachedSunIntensity.x * ( 3.0f / 255.0f );
+	const float sunG = s_vecCachedSunIntensity.y * ( 3.0f / 255.0f );
+	const float sunB = s_vecCachedSunIntensity.z * ( 3.0f / 255.0f );
+	const float kLutScale = kCSGOSunInvOverbrightLin * (float)kCSGOSunLinToByteSize;
+
+	for ( int i = 0; i < nTotalColors; ++i )
+	{
+		unsigned char *c = pOutBGRA3 + i * 4;
+		unsigned char a = c[3];
+		if ( a == 0 )
+		{
+			c[3] = 255;
+			continue;
+		}
+		// Avoid corrupting isolated dummy black-255 vertices
+		if ( a == 255 && ( c[0] | c[1] | c[2] ) == 0 )
+			continue;
+
+		float fa = (float)a;
+		float idxR = ( pByteToLin[c[2]] + fa * sunR ) * kLutScale;
+		float idxG = ( pByteToLin[c[1]] + fa * sunG ) * kLutScale;
+		float idxB = ( pByteToLin[c[0]] + fa * sunB ) * kLutScale;
+
+		int iR = ( idxR >= (float)kCSGOSunLinToByteSize ) ? kCSGOSunLinToByteSize : ( ( idxR <= 0.0f ) ? 0 : (int)( idxR + 0.5f ) );
+		int iG = ( idxG >= (float)kCSGOSunLinToByteSize ) ? kCSGOSunLinToByteSize : ( ( idxG <= 0.0f ) ? 0 : (int)( idxG + 0.5f ) );
+		int iB = ( idxB >= (float)kCSGOSunLinToByteSize ) ? kCSGOSunLinToByteSize : ( ( idxB <= 0.0f ) ? 0 : (int)( idxB + 0.5f ) );
+
+		c[2] = pLinToByte[iR];
+		c[1] = pLinToByte[iG];
+		c[0] = pLinToByte[iB];
+		c[3] = 255;
+	}
 }
 
 //-----------------------------------------------------------------------------
@@ -3696,6 +3890,7 @@ void CModelRender::StaticPropColorMeshCallback( void *pContext, const void *pDat
 	HardwareVerts::FileHeader_t *pVhvHdr;
 	byte *pOriginalData = NULL;
 	int numLightingComponents = 1;
+	CUtlVector<unsigned char> stagingBuf;
 
 	if ( asyncStatus != FSASYNC_OK )
 	{
@@ -3726,6 +3921,8 @@ void CModelRender::StaticPropColorMeshCallback( void *pContext, const void *pDat
 	}
 
 	pVhvHdr = (HardwareVerts::FileHeader_t *)pData;
+	int nFileVertexSize = (int)pVhvHdr->m_nVertexSize;
+	numLightingComponents = ( pStaticPropContext->m_pColorMeshData->m_nLightingComponents == 3 ) ? 3 : 1;
 
 	int startMesh;
 	for ( startMesh=0; startMesh<pVhvHdr->m_nMeshes; startMesh++ )
@@ -3741,45 +3938,99 @@ void CModelRender::StaticPropColorMeshCallback( void *pContext, const void *pDat
 	int meshID;
 	for ( meshID = startMesh; meshID<pVhvHdr->m_nMeshes; meshID++ )
 	{
+		int nID = meshID - startMesh;
+		if ( nID >= pStaticPropContext->m_pColorMeshData->m_nMeshes )
+		{
+			break;
+		}
 		int numVertexes = pVhvHdr->pMesh( meshID )->m_nVertexes;
-		if ( numVertexes != pStaticPropContext->m_pColorMeshData->m_pMeshInfos[meshID-startMesh].m_nNumVerts )
+		if ( numVertexes != pStaticPropContext->m_pColorMeshData->m_pMeshInfos[nID].m_nNumVerts )
 		{
 			// meshes are out of sync, discard data
 			break;
 		}
 
-		int nID = meshID-startMesh;
-
 		unsigned char *pIn = (unsigned char *) pVhvHdr->pVertexBase( meshID );
-		unsigned char *pOut = NULL;
-			
-		CMeshBuilder meshBuilder;
-		meshBuilder.Begin( pStaticPropContext->m_pColorMeshData->m_pMeshInfos[ nID ].m_pMesh, MATERIAL_HETEROGENOUS, numVertexes, 0 );
-		if ( numLightingComponents > 1 )
+		int nOutBytesPerVert = 4 * numLightingComponents;
+		int nTotalOutBytes = numVertexes * nOutBytesPerVert;
+
+		// Stage and transform vertex lighting in CPU memory BEFORE locking the D3D9 vertex buffer,
+		// so meshBuilder.Begin()..End() only holds the lock for a single fast memcpy.
+		const unsigned char *pUploadSrc = NULL;
+		if ( nFileVertexSize == nOutBytesPerVert )
 		{
-			pOut = reinterpret_cast< unsigned char * >( const_cast< float * >( meshBuilder.Normal() ) );
+#ifdef DX_TO_GL_ABSTRACTION
+			stagingBuf.EnsureCount( nTotalOutBytes );
+			unsigned char *pTmp = stagingBuf.Base();
+			for ( int i=0; i < (numVertexes * numLightingComponents ); i++ )
+			{
+				unsigned char red = *pIn++;
+				unsigned char green = *pIn++;
+				unsigned char blue = *pIn++;
+				*pTmp++ = blue;
+				*pTmp++ = green;
+				*pTmp++ = red;
+				*pTmp++ = *pIn++; // Alpha goes straight across
+			}
+			pUploadSrc = stagingBuf.Base();
+#else
+			if ( numLightingComponents == 3 && nFileVertexSize >= 12 && r_staticprop_csgo_sun_recombine.GetBool() )
+			{
+				stagingBuf.EnsureCount( nTotalOutBytes );
+				V_memcpy( stagingBuf.Base(), pIn, nTotalOutBytes );
+				RecombineCSGOStaticPropSun( stagingBuf.Base(), numVertexes );
+				pUploadSrc = stagingBuf.Base();
+			}
+			else
+			{
+				pUploadSrc = pIn;
+			}
+#endif
 		}
-		else
+		else if ( nFileVertexSize >= nOutBytesPerVert )
 		{
-			pOut = meshBuilder.Specular();
+			// Handle padded/4-component (16-byte) VHV safely by copying the first nOutBytesPerVert bytes per vertex
+			stagingBuf.EnsureCount( nTotalOutBytes );
+			unsigned char *pTmp = stagingBuf.Base();
+			for ( int i = 0; i < numVertexes; ++i )
+			{
+				V_memcpy( pTmp + i * nOutBytesPerVert, pIn + i * nFileVertexSize, nOutBytesPerVert );
+			}
+			if ( numLightingComponents == 3 && nFileVertexSize >= 12 )
+			{
+				RecombineCSGOStaticPropSun( pTmp, numVertexes );
+			}
+			pUploadSrc = pTmp;
+		}
+		else if ( nFileVertexSize == 4 && numLightingComponents == 3 )
+		{
+			// Replicate 1-color VHV across all 3 basis slots
+			stagingBuf.EnsureCount( nTotalOutBytes );
+			unsigned char *pTmp = stagingBuf.Base();
+			for ( int i = 0; i < numVertexes; ++i )
+			{
+				const unsigned char *pSrc = pIn + i * 4;
+				unsigned char *pDst = pTmp + i * 12;
+				V_memcpy( pDst + 0, pSrc, 4 );
+				V_memcpy( pDst + 4, pSrc, 4 );
+				V_memcpy( pDst + 8, pSrc, 4 );
+			}
+			pUploadSrc = pTmp;
 		}
 
-#ifdef DX_TO_GL_ABSTRACTION
-		// OPENGL_SWAP_COLORS
-		for ( int i=0; i < (numVertexes * numLightingComponents ); i++ )
+		if ( pUploadSrc )
 		{
-			unsigned char red = *pIn++;
-			unsigned char green = *pIn++;
-			unsigned char blue = *pIn++;
-			*pOut++ = blue;
-			*pOut++ = green;
-			*pOut++ = red;
-			*pOut++ = *pIn++; // Alpha goes straight across
+			CMeshBuilder meshBuilder;
+			meshBuilder.Begin( pStaticPropContext->m_pColorMeshData->m_pMeshInfos[ nID ].m_pMesh, MATERIAL_HETEROGENOUS, numVertexes, 0 );
+			unsigned char *pOut = ( numLightingComponents > 1 )
+				? reinterpret_cast< unsigned char * >( const_cast< float * >( meshBuilder.Normal() ) )
+				: meshBuilder.Specular();
+			if ( pOut )
+			{
+				V_memcpy( pOut, pUploadSrc, nTotalOutBytes );
+			}
+			meshBuilder.End();
 		}
-#else
-		V_memcpy( pOut, pIn, numVertexes * 4 * numLightingComponents );
-#endif
-		meshBuilder.End();
 	}
 cleanUp:
 	if ( IsX360() )
@@ -3905,7 +4156,7 @@ static void QueuedLoaderCallback_PropLighting( void *pContext, void *pContext2, 
 // Loads the serialized static prop color data.
 // Returns false if legacy path should be used.
 //-----------------------------------------------------------------------------
-bool CModelRender::LoadStaticPropColorData( IHandleEntity *pProp, DataCacheHandle_t colorMeshHandle, studiohwdata_t *pStudioHWData )
+bool CModelRender::LoadStaticPropColorData( IHandleEntity *pProp, DataCacheHandle_t colorMeshHandle, studiohwdata_t *pStudioHWData, bool bUseAltFilename )
 {
 	if ( !g_bLoadedMapHasBakedPropLighting || !r_proplightingfromdisk.GetBool() )
 	{
@@ -3930,13 +4181,19 @@ bool CModelRender::LoadStaticPropColorData( IHandleEntity *pProp, DataCacheHandl
 
 	// each static prop has its own compiled color mesh
 	char fileName[MAX_PATH];
-	if ( !g_pMaterialSystemHardwareConfig->GetHDREnabled() || g_bBakedPropLightingNoSeparateHDR )
+	int nPropIndex = StaticPropMgr()->GetStaticPropIndex( pProp );
+	bool bPreferNonHDR = ( !g_pMaterialSystemHardwareConfig->GetHDREnabled() || g_bBakedPropLightingNoSeparateHDR );
+	if ( bUseAltFilename )
 	{
-	        Q_snprintf( fileName, sizeof( fileName ), "sp_%d%s.vhv", StaticPropMgr()->GetStaticPropIndex( pProp ), GetPlatformExt() );
+		bPreferNonHDR = !bPreferNonHDR;
+	}
+	if ( bPreferNonHDR )
+	{
+		Q_snprintf( fileName, sizeof( fileName ), "sp_%d%s.vhv", nPropIndex, GetPlatformExt() );
 	}
 	else
 	{
-        	Q_snprintf( fileName, sizeof( fileName ), "sp_hdr_%d%s.vhv", StaticPropMgr()->GetStaticPropIndex( pProp ), GetPlatformExt() );
+		Q_snprintf( fileName, sizeof( fileName ), "sp_hdr_%d%s.vhv", nPropIndex, GetPlatformExt() );
 	}
 
 	// mark as invalid, async callback will set upon completion
@@ -3985,31 +4242,33 @@ bool CModelRender::LoadStaticPropColorData( IHandleEntity *pProp, DataCacheHandl
 	fileRequest.priority = -1;
 	fileRequest.pszPathID = "GAME";
 
-	// This must be done before sending pContextVertex down
-	staticPropAsyncContext_t* pContextTexel = new staticPropAsyncContext_t( *pContextVertex );
-	
 	// queue vertex data for async load
 	{
 		MEM_ALLOC_CREDIT();
 		g_pFileSystem->AsyncRead( fileRequest, &pColorMeshData->m_hAsyncControlVertex );
 	}
 
-	Q_snprintf( fileName, sizeof( fileName ), "texelslighting_%d.ppl", StaticPropMgr()->GetStaticPropIndex( pProp ) );
-	V_strncpy( pContextTexel->m_szFilenameTexel, fileName, sizeof( pContextTexel->m_szFilenameTexel ) );
-
-	
-	// We are already locked, but we will unlock twice--so lock once more for the texel processing. 
-	CacheLock( colorMeshHandle );
-
-	// queue texel data for async load
-	fileRequest.pContext = pContextTexel;
-	fileRequest.pfnCallback = ::StaticPropColorTexelCallback;
-	fileRequest.pData = NULL;
-	fileRequest.pszFilename = fileName; // This doesn't need to happen, but included for clarity.
-
+	// Only queue per-texel .ppl async reads when the map actually contains texelslighting_*.ppl files.
+	if ( g_bLoadedMapHasTexelPropLighting )
 	{
-		MEM_ALLOC_CREDIT();
-		g_pFileSystem->AsyncRead( fileRequest, &pColorMeshData->m_hAsyncControlTexel );
+		staticPropAsyncContext_t* pContextTexel = new staticPropAsyncContext_t( *pContextVertex );
+
+		Q_snprintf( fileName, sizeof( fileName ), "texelslighting_%d.ppl", nPropIndex );
+		V_strncpy( pContextTexel->m_szFilenameTexel, fileName, sizeof( pContextTexel->m_szFilenameTexel ) );
+
+		// We are already locked, but we will unlock twice--so lock once more for the texel processing. 
+		CacheLock( colorMeshHandle );
+
+		// queue texel data for async load
+		fileRequest.pContext = pContextTexel;
+		fileRequest.pfnCallback = ::StaticPropColorTexelCallback;
+		fileRequest.pData = NULL;
+		fileRequest.pszFilename = fileName;
+
+		{
+			MEM_ALLOC_CREDIT();
+			g_pFileSystem->AsyncRead( fileRequest, &pColorMeshData->m_hAsyncControlTexel );
+		}
 	}
 
 	return true;
@@ -4103,7 +4362,8 @@ bool CModelRender::UpdateStaticPropColorData( IHandleEntity *pProp, ModelInstanc
 	if ( !bDebugColor && ( inst.m_nFlags & MODEL_INSTANCE_HAS_DISKCOMPILED_COLOR ) )
 	{
 		// start an async load on available higher quality disc based data
-		if ( LoadStaticPropColorData( pProp, inst.m_ColorMeshHandle, pStudioHWData ) )
+		bool bUseAltFilename = ( inst.m_nFlags & MODEL_INSTANCE_DISKCOMPILED_COLOR_ALT ) != 0;
+		if ( LoadStaticPropColorData( pProp, inst.m_ColorMeshHandle, pStudioHWData, bUseAltFilename ) )
 		{
 			// async in progress, operation expected to succeed
 			// async callback handles finalization
@@ -4235,12 +4495,29 @@ bool CModelRender::UpdateStaticPropColorData( IHandleEntity *pProp, ModelInstanc
 						meshBuilder.AdvanceVertices( streamOffset );
 
 						// Iterate over all vertices
-						for ( int i = 0; i < pMeshGroup->m_NumVertices; ++i)
+						if ( pColorMeshData->m_nLightingComponents == 3 )
 						{
-							int nVertIndex = pMesh->vertexoffset + pMeshGroup->m_pGroupIndexToMeshIndex[i];
-							Assert( nVertIndex < pModel->numvertices );
-							meshBuilder.Specular3ub( tmpLightingMem[nVertIndex].r, tmpLightingMem[nVertIndex].g, tmpLightingMem[nVertIndex].b );
-							meshBuilder.AdvanceVertex();
+							unsigned char *pOut = reinterpret_cast< unsigned char * >( const_cast< float * >( meshBuilder.Normal() ) );
+							for ( int i = 0; i < pMeshGroup->m_NumVertices; ++i )
+							{
+								int nVertIndex = pMesh->vertexoffset + pMeshGroup->m_pGroupIndexToMeshIndex[i];
+								Assert( nVertIndex < pModel->numvertices );
+								unsigned char bgra[4] = { tmpLightingMem[nVertIndex].b, tmpLightingMem[nVertIndex].g, tmpLightingMem[nVertIndex].r, 255 };
+								unsigned char *pDst = pOut + i * 12;
+								V_memcpy( pDst + 0, bgra, 4 );
+								V_memcpy( pDst + 4, bgra, 4 );
+								V_memcpy( pDst + 8, bgra, 4 );
+							}
+						}
+						else
+						{
+							for ( int i = 0; i < pMeshGroup->m_NumVertices; ++i)
+							{
+								int nVertIndex = pMesh->vertexoffset + pMeshGroup->m_pGroupIndexToMeshIndex[i];
+								Assert( nVertIndex < pModel->numvertices );
+								meshBuilder.Specular3ub( tmpLightingMem[nVertIndex].r, tmpLightingMem[nVertIndex].g, tmpLightingMem[nVertIndex].b );
+								meshBuilder.AdvanceVertex();
+							}
 						}
 
 						meshBuilder.End();

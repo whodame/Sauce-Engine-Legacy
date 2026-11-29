@@ -33,6 +33,15 @@ BEGIN_SHADER_FLAGS( DebugLuxels, "Help for DebugLuxels", SHADER_NOT_EDITABLE )
 		}
 	}
 
+	SHADER_FALLBACK
+	{
+		if ( g_pHardwareConfig->GetDXSupportLevel() < 90 || ShaderLib_GetVCSDynamicCombos( "debugluxel_vs20", true, -1 ) <= 0 )
+		{
+			return "UnlitGeneric";
+		}
+		return 0;
+	}
+
 	SHADER_INIT
 	{
 		LoadTexture( BASETEXTURE );

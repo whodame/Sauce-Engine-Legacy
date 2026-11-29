@@ -7,6 +7,8 @@
 //===========================================================================//
 #include "cbase.h"
 #include "c_baseplayer.h"
+#include "c_postprocesscontroller.h"
+#include "c_colorcorrection.h"
 #include "flashlighteffect.h"
 #include "weapon_selection.h"
 #include "history_resource.h"
@@ -52,6 +54,9 @@
 
 #if defined USES_ECON_ITEMS
 #include "econ_wearable.h"
+#endif
+#ifdef MAPBASE
+#include "viewrender.h"
 #endif
 
 // NVNT haptics system interface
@@ -121,6 +126,16 @@ ConVar demo_fov_override( "demo_fov_override", "0", FCVAR_CLIENTDLL | FCVAR_DONT
 // This value is found by hand, and a good value depends more on the in-game models than on actual human shapes.
 ConVar cl_meathook_neck_pivot_ingame_up( "cl_meathook_neck_pivot_ingame_up", "7.0" );
 ConVar cl_meathook_neck_pivot_ingame_fwd( "cl_meathook_neck_pivot_ingame_fwd", "3.0" );
+#ifdef MAPBASE
+ConVar cl_meathook_neck_pivot_override( "cl_meathook_neck_pivot_override", "0", FCVAR_NONE, "Overrides playermodel values for meathook and uses cvars only" );
+
+//-------------------------------------------------------------------------------------
+
+ConVar cl_playermodel_draw_externally_override( "cl_playermodel_draw_externally_override", "-1", FCVAR_ARCHIVE, "Overrides developer-placed options to draw the player's model externally." );
+
+ConVar cl_playermodel_legs_override( "cl_playermodel_legs_override", "-1", FCVAR_ARCHIVE, "Overrides developer-placed options to draw the player's model below the camera." );
+ConVar cl_playermodel_legs_scale_bones( "cl_playermodel_legs_scale_bones", "1" );
+#endif
 
 void RecvProxy_LocalVelocityX( const CRecvProxyData *pData, void *pStruct, void *pOut );
 void RecvProxy_LocalVelocityY( const CRecvProxyData *pData, void *pStruct, void *pOut );
@@ -128,6 +143,16 @@ void RecvProxy_LocalVelocityZ( const CRecvProxyData *pData, void *pStruct, void 
 
 void RecvProxy_ObserverTarget( const CRecvProxyData *pData, void *pStruct, void *pOut );
 void RecvProxy_ObserverMode  ( const CRecvProxyData *pData, void *pStruct, void *pOut );
+
+#ifdef MAPBASE
+// Needs to shift bits back
+void RecvProxy_ShiftPlayerSpawnflags( const CRecvProxyData *pData, void *pStruct, void *pOut )
+{
+	C_BasePlayer *pPlayer = (C_BasePlayer *)pStruct;
+
+	pPlayer->m_spawnflags = (pData->m_Value.m_Int) << 16;
+}
+#endif
 
 // -------------------------------------------------------------------------------- //
 // RecvTable for CPlayerState.
@@ -176,6 +201,11 @@ BEGIN_RECV_TABLE_NOBASE( CPlayerLocalData, DT_Local )
 	// 3d skybox data
 	RecvPropInt(RECVINFO(m_skybox3d.scale)),
 	RecvPropVector(RECVINFO(m_skybox3d.origin)),
+#ifdef MAPBASE
+	RecvPropVector(RECVINFO(m_skybox3d.angles)),
+	RecvPropEHandle(RECVINFO(m_skybox3d.skycamera)),
+	RecvPropInt( RECVINFO( m_skybox3d.skycolor ), 0, RecvProxy_IntToColor32 ),
+#endif
 	RecvPropInt(RECVINFO(m_skybox3d.area)),
 
 	// 3d skybox fog data
@@ -187,6 +217,9 @@ BEGIN_RECV_TABLE_NOBASE( CPlayerLocalData, DT_Local )
 	RecvPropFloat( RECVINFO( m_skybox3d.fog.start ) ),
 	RecvPropFloat( RECVINFO( m_skybox3d.fog.end ) ),
 	RecvPropFloat( RECVINFO( m_skybox3d.fog.maxdensity ) ),
+#ifdef MAPBASE
+	RecvPropFloat( RECVINFO( m_skybox3d.fog.farz ) ),
+#endif
 
 	// fog data
 	RecvPropEHandle( RECVINFO( m_PlayerFog.m_hCtrl ) ),
@@ -245,6 +278,16 @@ END_RECV_TABLE()
 		RecvPropInt			( RECVINFO( m_nWaterLevel ) ),
 		RecvPropFloat		( RECVINFO( m_flLaggedMovementValue )),
 
+#ifdef MAPBASE
+		// Transmitted from the server for internal player spawnflags.
+		// See baseplayer_shared.h for more details.
+		RecvPropInt			( RECVINFO( m_spawnflags ), 0, RecvProxy_ShiftPlayerSpawnflags ),
+
+		RecvPropBool		( RECVINFO( m_bDrawPlayerLegs ) ),
+		RecvPropBool		( RECVINFO( m_bDrawPlayerModelExternally ) ),
+		RecvPropBool		( RECVINFO( m_bInTriggerFall ) ),
+#endif
+
 	END_RECV_TABLE()
 
 	
@@ -292,6 +335,9 @@ END_RECV_TABLE()
 		
 
 		RecvPropString( RECVINFO(m_szLastPlaceName) ),
+
+		RecvPropEHandle( RECVINFO( m_hPostProcessCtrl ) ),
+		RecvPropEHandle( RECVINFO( m_hColorCorrectionCtrl ) ),
 
 #if defined USES_ECON_ITEMS
 		RecvPropUtlVector( RECVINFO_UTLVECTOR( m_hMyWearables ), MAX_WEARABLES_SENT_FROM_SERVER,	RecvPropEHandle(NULL, 0, 0) ),
@@ -1054,14 +1100,32 @@ void C_BasePlayer::DetermineVguiInputMode( CUserCmd *pCmd )
 
 	// If we're in vgui mode *and* we're holding down mouse buttons,
 	// stay in vgui mode even if we're outside the screen bounds
+#ifdef VGUI_SCREEN_FIX
+	if (m_pCurrentVguiScreen.Get() && (pCmd->buttons & (IN_ATTACK | IN_ATTACK2 | IN_VALIDVGUIINPUT)))
+	{
+		SetVGuiScreenButtonState( m_pCurrentVguiScreen.Get(), pCmd->buttons );
+
+		// Kill all attack inputs if we're in vgui screen mode
+		pCmd->buttons &= ~(IN_ATTACK | IN_ATTACK2 | IN_VALIDVGUIINPUT);
+#ifdef MAPBASE
+		pCmd->buttons |= IN_VGUIMODE;
+#endif // MAPBASE
+		return;
+	}
+#else
 	if (m_pCurrentVguiScreen.Get() && (pCmd->buttons & (IN_ATTACK | IN_ATTACK2)) )
 	{
 		SetVGuiScreenButtonState( m_pCurrentVguiScreen.Get(), pCmd->buttons );
 
 		// Kill all attack inputs if we're in vgui screen mode
 		pCmd->buttons &= ~(IN_ATTACK | IN_ATTACK2);
+#ifdef MAPBASE
+		pCmd->buttons &= ~(IN_USE | IN_ATTACK3);
+		pCmd->buttons |= IN_VGUIMODE;
+#endif // MAPBASE
 		return;
 	}
+#endif // VGUI_SCREEN_FIX
 
 	// We're not in vgui input mode if we're moving, or have hit a key
 	// that will make us move...
@@ -1123,6 +1187,10 @@ void C_BasePlayer::DetermineVguiInputMode( CUserCmd *pCmd )
 
 		// Kill all attack inputs if we're in vgui screen mode
 		pCmd->buttons &= ~(IN_ATTACK | IN_ATTACK2);
+#ifdef MAPBASE
+		pCmd->buttons &= ~(IN_USE | IN_ATTACK3);
+		pCmd->buttons |= IN_VGUIMODE;
+#endif // MAPBASE
 	}
 }
 
@@ -1279,6 +1347,10 @@ void C_BasePlayer::AddEntity( void )
 
 	// Add in lighting effects
 	CreateLightEffects();
+
+#ifdef MAPBASE
+	SetLocalAnglesDim( X_INDEX, 0 );
+#endif
 }
 
 extern float UTIL_WaterLevel( const Vector &position, float minz, float maxz );
@@ -1383,13 +1455,214 @@ bool C_BasePlayer::ShouldInterpolate()
 }
 
 
+#ifdef MAPBASE
+bool C_BasePlayer::InPerspectiveView() const
+{
+	// VIEW_NONE is used by the water intersection view, see CAboveWaterView::CIntersectionView::Draw()
+	// (TODO: Consider changing the view ID at the source to VIEW_REFRACTION? VIEW_NONE could be an oversight)
+	view_id_t viewID = CurrentViewID();
+	return (viewID == VIEW_MAIN || viewID == VIEW_INTRO_CAMERA || viewID == VIEW_REFRACTION || viewID == VIEW_NONE);
+}
+
+bool C_BasePlayer::DrawingPlayerModelExternally() const
+{
+	if (cl_playermodel_draw_externally_override.GetInt() > -1)
+		return cl_playermodel_draw_externally_override.GetBool();
+
+	return m_bDrawPlayerModelExternally;
+}
+
+bool C_BasePlayer::DrawingLegs() const
+{
+	if (cl_playermodel_legs_override.GetInt() > -1)
+		return cl_playermodel_legs_override.GetBool();
+
+	// For now, don't draw legs if looking up in any way
+	// (fixes issues with some animations causing clipping with chest)
+	if (GetAbsAngles().x < 0.0f)
+		return false;
+
+	return m_bDrawPlayerLegs;
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: 
+//-----------------------------------------------------------------------------
+CStudioHdr *C_BasePlayer::OnNewModel( void )
+{
+	CStudioHdr *hdr = BaseClass::OnNewModel();
+	if (!hdr)
+		return NULL;
+
+	KeyValues *modelKeyValues = new KeyValues( "" );
+	CUtlBuffer buf( 1024, 0, CUtlBuffer::TEXT_BUFFER );
+
+	// Init values
+	m_FirstPersonModelData.Reset();
+
+	if (!modelinfo->GetModelKeyValue( GetModel(), buf ))
+	{
+		modelKeyValues->deleteThis();
+		return hdr;
+	}
+
+	if (modelKeyValues->LoadFromBuffer( modelinfo->GetModelName( GetModel() ), buf ))
+	{
+		CUtlVector<string_t> iszUsedNames;
+		for (KeyValues *pkvModelBlock = modelKeyValues; pkvModelBlock != nullptr; pkvModelBlock = pkvModelBlock->GetNextKey())
+		{
+			KeyValues *pkvPlayerModelData = pkvModelBlock->FindKey( "playermodel_data" );
+			if (pkvPlayerModelData)
+			{
+				m_FirstPersonModelData.ParseModelData( this, pkvPlayerModelData );
+				break;
+			}
+		}
+	}
+
+	modelKeyValues->deleteThis();
+	
+	return hdr;
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: 
+//-----------------------------------------------------------------------------
+void C_BasePlayer::FirstPersonModelData_t::ParseModelData( C_BasePlayer *pPlayer, KeyValues *pkvPlayerModelData )
+{
+	m_flFirstPersonNeckPivotUp = pkvPlayerModelData->GetFloat( "neck_pivot_up", FLT_MAX );
+	m_flFirstPersonNeckPivotFwd = pkvPlayerModelData->GetFloat( "neck_pivot_fwd", FLT_MAX );
+
+	m_flFirstPersonNeckPivotDuckUp = pkvPlayerModelData->GetFloat( "neck_pivot_duck_up", FLT_MAX );
+	m_flFirstPersonNeckPivotDuckFwd = pkvPlayerModelData->GetFloat( "neck_pivot_duck_fwd", FLT_MAX );
+
+	KeyValues *pkvBoneScales = pkvPlayerModelData->FindKey( "bone_transforms" );
+	if (pkvBoneScales)
+	{
+		KeyValues *pkvSpineTransforms = pkvBoneScales->FindKey( "spine" );
+		if (pkvSpineTransforms)
+		{
+			for (KeyValues *pkvBone = pkvSpineTransforms->GetFirstSubKey(); pkvBone != nullptr; pkvBone = pkvBone->GetNextKey())
+			{
+				int nBone = pPlayer->LookupBone( pkvBone->GetName() );
+				if (nBone == -1)
+					continue;
+
+				m_FirstPersonBoneScales[BoneScales_Spine].Insert(nBone, pkvBone->GetFloat());
+			}
+		}
+
+		KeyValues *pkvArmsTransforms = pkvBoneScales->FindKey( "arms" );
+		if (pkvArmsTransforms)
+		{
+			for (KeyValues *pkvBone = pkvArmsTransforms->GetFirstSubKey(); pkvBone != nullptr; pkvBone = pkvBone->GetNextKey())
+			{
+				int nBone = pPlayer->LookupBone( pkvBone->GetName() );
+				if (nBone == -1)
+					continue;
+
+				m_FirstPersonBoneScales[BoneScales_Arms].Insert( nBone, pkvBone->GetFloat() );
+			}
+		}
+	}
+}
+
+//-----------------------------------------------------------------------------
+// Purpose:	move position and rotation transforms into global matrices
+//-----------------------------------------------------------------------------
+void C_BasePlayer::BuildTransformations( CStudioHdr *hdr, Vector *pos, Quaternion *q, const matrix3x4_t &cameraTransform, int boneMask, CBoneBitList &boneComputed )
+{
+	BaseClass::BuildTransformations( hdr, pos, q, cameraTransform, boneMask, boneComputed );
+
+	if (DrawingLegs() && InPerspectiveView() && InFirstPersonView())
+	{
+		//BuildFirstPersonMeathookTransformations( hdr, pos, q, cameraTransform, boneMask, boneComputed, "ValveBiped.Bip01_Head1" );
+
+		if (cl_playermodel_legs_scale_bones.GetBool())
+		{
+			// For now, only do transforms when we have an active weapon
+			// (since we typically just cull stuff influenced by viewmodels and upper-body weapon posture, like arms)
+			if ((GetActiveWeapon() && !GetActiveWeapon()->IsEffectActive( EF_NODRAW )) || GetUseEntity())
+			{
+				matrix3x4_t *pFirstZero = NULL;
+				
+				for (int nMap = 0; nMap < FirstPersonModelData_t::BoneScales_Max; nMap++)
+				{
+					const CUtlMap<int, float> &scaleMap = m_FirstPersonModelData.m_FirstPersonBoneScales[nMap];
+					FOR_EACH_MAP( scaleMap, i )
+					{
+						int nBone = scaleMap.Key(i);
+						if (nBone == -1)
+							continue;
+
+						if (!(hdr->boneFlags( nBone ) & boneMask))
+							continue;
+
+						float flScale = scaleMap.Element(i);
+
+						matrix3x4_t &mTransform = GetBoneForWrite( nBone );
+
+						if (flScale == 0.0f)
+						{
+							if (!pFirstZero)
+							{
+								MatrixScaleByZero( mTransform );
+								pFirstZero = &mTransform;
+							}
+							else
+							{
+								// Keep zeroes in one place
+								MatrixCopy( *pFirstZero, mTransform );
+							}
+						}
+						else
+						{
+							MatrixScaleBy( flScale, mTransform );
+						}
+					}
+				}
+			}
+		}
+	}
+}
+#endif
+
+
 bool C_BasePlayer::ShouldDraw()
 {
+#ifdef MAPBASE
+	// We have to "always draw" a player with m_bDrawPlayerModelExternally in order to show up in whatever rendering list all of the views use, 
+	// but we can't put this in ShouldDrawThisPlayer() because we would have no way of knowing if it stomps the other checks that draw the player model anyway.
+	// As a result, we have to put it here in the central ShouldDraw() function. DrawModel() makes sure we only draw in non-main views and nothing's drawing the model anyway.
+	return (ShouldDrawThisPlayer() || DrawingPlayerModelExternally() || DrawingLegs()) && BaseClass::ShouldDraw();
+#else
 	return ShouldDrawThisPlayer() && BaseClass::ShouldDraw();
+#endif
 }
 
 int C_BasePlayer::DrawModel( int flags )
 {
+#ifdef MAPBASE
+	if (DrawingLegs() && InFirstPersonView() && InPerspectiveView())
+	{
+		return BaseClass::DrawModel( flags );
+	}
+
+	if (DrawingPlayerModelExternally())
+	{
+		// Draw the player in any view except the main or "intro" view, both of which are default first-person views.
+		// HACKHACK: Also don't draw in shadow depth textures if the player's flashlight is on, as that causes the playermodel to block it.
+		if (InPerspectiveView() || (CurrentViewID() == VIEW_SHADOW_DEPTH_TEXTURE && IsEffectActive(EF_DIMLIGHT)))
+		{
+			// Make sure the player model wouldn't draw anyway...
+			if (!ShouldDrawThisPlayer())
+				return 0;
+		}
+
+		return BaseClass::DrawModel( flags );
+	}
+#endif
+
 #ifndef PORTAL
 	// In Portal this check is already performed as part of
 	// C_Portal_Player::DrawModel()
@@ -1400,6 +1673,38 @@ int C_BasePlayer::DrawModel( int flags )
 #endif
 	return BaseClass::DrawModel( flags );
 }
+
+#ifdef MAPBASE
+ConVar cl_player_allow_thirdperson_projtex( "cl_player_allow_thirdperson_projtex", "1", FCVAR_NONE, "Allows players to receive projected textures if they're non-local or in third person." );
+ConVar cl_player_allow_thirdperson_rttshadows( "cl_player_allow_thirdperson_rttshadows", "0", FCVAR_NONE, "Allows players to cast RTT shadows if they're non-local or in third person." );
+ConVar cl_player_allow_firstperson_projtex( "cl_player_allow_firstperson_projtex", "1", FCVAR_NONE, "Allows players to receive projected textures even if they're in first person." );
+ConVar cl_player_allow_firstperson_rttshadows( "cl_player_allow_firstperson_rttshadows", "0", FCVAR_NONE, "Allows players to cast RTT shadows even if they're in first person." );
+
+//-----------------------------------------------------------------------------
+// Purpose: 
+//-----------------------------------------------------------------------------
+ShadowType_t C_BasePlayer::ShadowCastType()
+{
+	if ( (!IsLocalPlayer() || ShouldDraw()) ? !cl_player_allow_thirdperson_rttshadows.GetBool() : !cl_player_allow_firstperson_rttshadows.GetBool() )
+		return SHADOWS_NONE;
+
+	if ( !IsVisible() )
+		 return SHADOWS_NONE;
+
+	return SHADOWS_RENDER_TO_TEXTURE_DYNAMIC;
+}
+
+//-----------------------------------------------------------------------------
+// Should this object receive shadows?
+//-----------------------------------------------------------------------------
+bool C_BasePlayer::ShouldReceiveProjectedTextures( int flags )
+{
+	if ( (!IsLocalPlayer() || ShouldDraw()) ? !cl_player_allow_thirdperson_projtex.GetBool() : !cl_player_allow_firstperson_projtex.GetBool() )
+		return false;
+
+	return BaseClass::ShouldReceiveProjectedTextures( flags );
+}
+#endif
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -2759,6 +3064,16 @@ void C_BasePlayer::UpdateFogController( void )
 	UpdateFogBlend();
 }
 
+C_PostProcessController *C_BasePlayer::GetActivePostProcessController() const
+{
+	return m_hPostProcessCtrl.Get();
+}
+
+C_ColorCorrection *C_BasePlayer::GetActiveColorCorrection() const
+{
+	return m_hColorCorrectionCtrl.Get();
+}
+
 //-----------------------------------------------------------------------------
 //
 //-----------------------------------------------------------------------------
@@ -2866,13 +3181,21 @@ void C_BasePlayer::BuildFirstPersonMeathookTransformations( CStudioHdr *hdr, Vec
 		return;
 	}
 
+#ifdef MAPBASE
+	if ( !InPerspectiveView() )
+#else
 	if ( !DrawingMainView() )
+#endif
 	{
 		return;
 	}
 
 	// If we aren't drawing the player anyway, don't mess with the bones. This can happen in Portal.
+#ifdef MAPBASE
+	if ( !ShouldDrawThisPlayer() && !DrawingPlayerModelExternally() && !DrawingLegs() )
+#else
 	if( !ShouldDrawThisPlayer() )
+#endif
 	{
 		return;
 	}
@@ -2891,6 +3214,63 @@ void C_BasePlayer::BuildFirstPersonMeathookTransformations( CStudioHdr *hdr, Vec
 	//Vector vHeadTransformUp ( -mHeadTransform[0][1], -mHeadTransform[1][1], -mHeadTransform[2][1] );
 	//Vector vHeadTransformFwd ( mHeadTransform[0][1], mHeadTransform[1][1], mHeadTransform[2][1] );
 	Vector vHeadTransformTranslation ( mHeadTransform[0][3], mHeadTransform[1][3], mHeadTransform[2][3] );
+
+
+	float flNeckPivotUp = cl_meathook_neck_pivot_ingame_up.GetFloat();
+	float flNeckPivotFwd = cl_meathook_neck_pivot_ingame_fwd.GetFloat();
+#ifdef MAPBASE
+	if (DrawingLegs() && !cl_meathook_neck_pivot_override.GetBool())
+	{
+		if (m_FirstPersonModelData.m_flFirstPersonNeckPivotUp != FLT_MAX || m_FirstPersonModelData.m_flFirstPersonNeckPivotFwd != FLT_MAX)
+		{
+			if (m_FirstPersonModelData.m_flFirstPersonNeckPivotUp != FLT_MAX)
+				flNeckPivotUp = m_FirstPersonModelData.m_flFirstPersonNeckPivotUp;
+			if (m_FirstPersonModelData.m_flFirstPersonNeckPivotFwd != FLT_MAX)
+				flNeckPivotFwd = m_FirstPersonModelData.m_flFirstPersonNeckPivotFwd;
+
+			if (GetFlags() & FL_DUCKING || m_Local.m_flDucktime > 0.0f)
+			{
+				if (!IsLocalPlayer() || m_Local.m_flDucktime <= 0.0f)
+				{
+					if (m_FirstPersonModelData.m_flFirstPersonNeckPivotDuckUp != FLT_MAX)
+						flNeckPivotUp = m_FirstPersonModelData.m_flFirstPersonNeckPivotDuckUp;
+					if (m_FirstPersonModelData.m_flFirstPersonNeckPivotDuckFwd != FLT_MAX)
+						flNeckPivotFwd = m_FirstPersonModelData.m_flFirstPersonNeckPivotDuckFwd;
+				}
+				else
+				{
+					bool bDucking;
+					if (IsLocalPlayer())
+						bDucking = input->GetButtonBits(0) & IN_DUCK;
+					else
+						bDucking = GetCurrentUserCommand()->buttons & IN_DUCK;
+
+					// HACKHACK using constants from game movement
+					float flPerc = SimpleSpline( RemapValClamped( m_Local.m_flDucktime, bDucking ? 600.0f : 800.0f, 1000.0f, 0.0f, 1.0f ) );
+
+					if (bDucking)
+					{
+						// Ducking
+						//Msg( "Ducking with perc %f (%f)\n", flPerc, m_Local.m_flDucktime );
+						if (m_FirstPersonModelData.m_flFirstPersonNeckPivotDuckUp != FLT_MAX)
+							flNeckPivotUp = FLerp( m_FirstPersonModelData.m_flFirstPersonNeckPivotDuckUp, flNeckPivotUp, flPerc );
+						if (m_FirstPersonModelData.m_flFirstPersonNeckPivotDuckFwd != FLT_MAX)
+							flNeckPivotFwd = FLerp( m_FirstPersonModelData.m_flFirstPersonNeckPivotDuckFwd, flNeckPivotFwd, flPerc );
+					}
+					else
+					{
+						// Unducking
+						//Msg( "Unducking with perc %f (%f)\n", flPerc, m_Local.m_flDucktime );
+						if (m_FirstPersonModelData.m_flFirstPersonNeckPivotDuckUp != FLT_MAX)
+							flNeckPivotUp = FLerp( flNeckPivotUp, m_FirstPersonModelData.m_flFirstPersonNeckPivotDuckUp, flPerc );
+						if (m_FirstPersonModelData.m_flFirstPersonNeckPivotDuckFwd != FLT_MAX)
+							flNeckPivotFwd = FLerp( flNeckPivotFwd, m_FirstPersonModelData.m_flFirstPersonNeckPivotDuckFwd, flPerc );
+					}
+				}
+			}
+		}
+	}
+#endif
 
 
 	// Find out where the player's head (driven by the HMD) is in the world.

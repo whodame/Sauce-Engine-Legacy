@@ -54,6 +54,10 @@
 #include "filters.h"
 #include "saverestore_utlvector.h"
 #include "eventqueue.h"
+#ifdef MAPBASE
+#include "npc_basescanner.h"
+#include "mapbase/GlobalStrings.h"
+#endif
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -69,6 +73,9 @@ LINK_ENTITY_TO_CLASS( bullseye_strider_focus, CNPC_Bullseye );
 
 ConVar strider_immolate( "strider_immolate", "0" );
 ConVar sk_strider_health( "sk_strider_health", "350" );
+ConVar sk_npc_dmg_strider_to_plr( "sk_npc_dmg_strider_to_plr", "5" );
+ConVar sk_npc_dmg_strider( "sk_npc_dmg_strider", "15" );
+ConVar sk_max_strider( "sk_max_strider", "50" );
 ConVar npc_strider_height_adj("npc_strider_height_adj", "0" );
 ConVar strider_eyepositions( "strider_eyepositions", "0" );
 ConVar strider_show_focus( "strider_show_focus", "0" );
@@ -328,6 +335,11 @@ BEGIN_DATADESC( CNPC_Strider )
 	DEFINE_FIELD( m_hCannonTarget,		FIELD_EHANDLE ),
 	DEFINE_EMBEDDED( m_AttemptCannonLOSTimer ),
 
+#ifdef MAPBASE
+	DEFINE_KEYFIELD( m_strStompFilter,		FIELD_STRING, "stompfilter" ),
+	DEFINE_FIELD( m_hStompFilter,		FIELD_EHANDLE ),
+#endif
+
 	DEFINE_FIELD( m_flSpeedScale, FIELD_FLOAT ),
 	DEFINE_FIELD( m_flTargetSpeedScale, FIELD_FLOAT ),
 
@@ -386,11 +398,18 @@ BEGIN_DATADESC( CNPC_Strider )
 	DEFINE_INPUTFUNC( FIELD_VOID, "EnableMinigun", InputEnableMinigun ),
 	DEFINE_INPUTFUNC( FIELD_FLOAT, "StopShootingMinigunForSeconds", InputStopShootingMinigunForSeconds ),
 	DEFINE_INPUTFUNC( FIELD_VOID, "DisableCrouch", InputDisableCrouch ),
+#ifdef MAPBASE
+	DEFINE_INPUTFUNC( FIELD_VOID, "EnableCrouch", InputEnableCrouch ),
+#endif
 	DEFINE_INPUTFUNC( FIELD_VOID, "DisableMoveToLOS", InputDisableMoveToLOS ),
 	DEFINE_INPUTFUNC( FIELD_STRING, "DisableCollisionWith", InputDisableCollisionWith ),
 	DEFINE_INPUTFUNC( FIELD_STRING, "EnableCollisionWith", InputEnableCollisionWith ),
 	DEFINE_INPUTFUNC( FIELD_VOID, "Explode", InputExplode ),
 	DEFINE_INPUTFUNC( FIELD_FLOAT, "ScaleGroundSpeed", InputScaleGroundSpeed ),
+
+#ifdef MAPBASE
+	DEFINE_INPUTFUNC( FIELD_STRING, "SetStompFilter", InputSetStompFilter ),
+#endif
 
 	// Function Pointers
 //	DEFINE_FUNCTION( JumpTouch ),
@@ -429,6 +448,11 @@ CNPC_Strider::CNPC_Strider()
 //---------------------------------------------------------
 CNPC_Strider::~CNPC_Strider()
 {
+#ifdef MAPBASE
+	if (m_hFocus)
+		UTIL_Remove( m_hFocus );
+#endif
+
 	delete m_pMinigun;
 }
 
@@ -1105,7 +1129,11 @@ void CNPC_Strider::GatherConditions()
 				// Don't switch targets if shooting at a bullseye! Level designers depend on bullseyes.
 				if( GetEnemy() && m_pMinigun->IsShooting() && GetTimeEnemyAcquired() != gpGlobals->curtime )
 				{
+#ifdef MAPBASE
+					if( m_pMinigun->IsOnTarget( 3 ) && !EntIsClass( GetEnemy(), gm_isz_class_Bullseye ) )
+#else
 					if( m_pMinigun->IsOnTarget( 3 ) && !FClassnameIs( GetEnemy(), "npc_bullseye" ) )
+#endif
 					{
 						if( m_iVisibleEnemies > 1 )
 						{
@@ -1302,6 +1330,15 @@ void CNPC_Strider::BuildScheduleTestBits()
 //---------------------------------------------------------
 int CNPC_Strider::SelectSchedule()
 {
+#ifdef MAPBASE
+	if( GetMoveType() == MOVETYPE_NONE )
+	{
+		// Dropship just released me.
+		AddFlag(FL_FLY);
+		SetMoveType( MOVETYPE_STEP );
+		return SCHED_STRIDER_FALL_TO_GROUND;
+	}
+#endif
 /*
 	if( GetMoveType() != MOVETYPE_FLY )
 	{
@@ -1485,6 +1522,26 @@ int CNPC_Strider::TranslateSchedule( int scheduleType )
 
 				return SCHED_COMBAT_PATROL;
 			}
+		}
+		else
+		{
+#ifdef MAPBASE
+			extern ConVar ai_enemy_memory_fixes;
+
+			// Striders convert TASK_GET_PATH_TO_ENEMY_LOS to TASK_GET_PATH_TO_ENEMY_LKP_LOS, a task which incorrectly
+			// acts identically to the former. This is detailed in CAI_BaseNPC::StartTask and fixed by ai_enemy_memory_fixes.
+			// 
+			// However, SCHED_ESTABLISH_LINE_OF_FIRE only stops being used once the NPC has LOS to its target.
+			// Since the fixed task now uses the enemy's last known position instead of the enemy's actual position,
+			// this schedule risks getting stuck in a loop.
+			// 
+			// This code chains back up to SCHED_ESTABLISH_LINE_OF_FIRE_FALLBACK, which is what's supposed to happen when a
+			// strider is eluded in this way.
+			if ( ai_enemy_memory_fixes.GetBool() && FVisible( GetEnemyLKP() ) )
+			{
+				return TranslateSchedule( SCHED_ESTABLISH_LINE_OF_FIRE_FALLBACK );
+			}
+#endif
 		}
 
 		break;
@@ -1993,7 +2050,11 @@ Disposition_t CNPC_Strider::IRelationType( CBaseEntity *pTarget )
 //---------------------------------------------------------
 void CNPC_Strider::AddEntityRelationship( CBaseEntity *pEntity, Disposition_t nDisposition, int nPriority )
 {
+#ifdef MAPBASE
+	if ( nDisposition ==  D_HT && EntIsClass(pEntity, gm_isz_class_Bullseye) )
+#else
 	if ( nDisposition ==  D_HT && pEntity->ClassMatches("npc_bullseye") )
+#endif
 		UpdateEnemyMemory( pEntity, pEntity->GetAbsOrigin() );
 	BaseClass::AddEntityRelationship( pEntity, nDisposition, nPriority );
 }
@@ -2336,6 +2397,15 @@ void CNPC_Strider::InputDisableCrouch( inputdata_t &inputdata )
 	m_bDontCrouch = true;
 }
 
+#ifdef MAPBASE
+//---------------------------------------------------------
+//---------------------------------------------------------
+void CNPC_Strider::InputEnableCrouch( inputdata_t &inputdata )
+{
+	m_bDontCrouch = false;
+}
+#endif
+
 //---------------------------------------------------------
 //---------------------------------------------------------
 void CNPC_Strider::InputDisableMoveToLOS( inputdata_t &inputdata )
@@ -2360,6 +2430,16 @@ void CNPC_Strider::InputScaleGroundSpeed( inputdata_t &inputdata )
 {
 	m_flTargetSpeedScale = inputdata.value.Float();
 }
+
+#ifdef MAPBASE
+//---------------------------------------------------------
+//---------------------------------------------------------
+void CNPC_Strider::InputSetStompFilter( inputdata_t &inputdata )
+{
+	m_strStompFilter = inputdata.value.StringID();
+	m_hStompFilter = NULL;
+}
+#endif
 
 //---------------------------------------------------------
 //---------------------------------------------------------
@@ -2426,7 +2506,11 @@ bool CNPC_Strider::IsValidEnemy( CBaseEntity *pTarget )
 //---------------------------------------------------------
 bool CNPC_Strider::UpdateEnemyMemory( CBaseEntity *pEnemy, const Vector &position, CBaseEntity *pInformer )
 {
+#ifdef MAPBASE
+	if (dynamic_cast<CNPC_BaseScanner*>(pInformer))
+#else
 	if( pInformer && FClassnameIs( pInformer, "npc_cscanner" ) )
+#endif
 	{
 		EmitSound( "NPC_Strider.Alert" );
 		// Move Strider's focus to this location and make strider mad at it
@@ -2556,6 +2640,14 @@ int CNPC_Strider::MeleeAttack1Conditions( float flDot, float flDist )
 	{
 		return COND_NONE;
 	}
+
+#ifdef MAPBASE
+	if (GetStompFilter())
+	{
+		if (!GetStompFilter()->PassesFilter(this, pEnemy))
+			return COND_NONE;
+	}
+#endif
 
 	// recompute this because the base class function does not work for the strider
 	flDist = StriderEnemyDistance( pEnemy );
@@ -4378,6 +4470,35 @@ void CNPC_Strider::StompHit( int followerBoneIndex )
 	}
 }
 
+#ifdef MAPBASE
+//---------------------------------------------------------
+//---------------------------------------------------------
+CBaseFilter *CNPC_Strider::GetStompFilter()
+{
+	if (m_hStompFilter)
+		return m_hStompFilter;
+
+	if (m_strStompFilter != NULL_STRING)
+	{
+		CBaseEntity *pEntity = gEntList.FindEntityByName(NULL, m_strStompFilter);
+		if (pEntity)
+		{
+			m_hStompFilter = dynamic_cast<CBaseFilter*>(pEntity);
+			if (m_hStompFilter)
+				return m_hStompFilter;
+			else
+				Warning("%s stomp filter %s not a filter!", GetDebugName(), STRING(m_strStompFilter));
+		}
+		else
+		{
+			Warning("%s stomp filter %s not found!", GetDebugName(), STRING(m_strStompFilter));
+		}
+	}
+
+	return NULL;
+}
+#endif
+
 //---------------------------------------------------------
 //---------------------------------------------------------
 void CNPC_Strider::FootFX( const Vector &origin )
@@ -5729,6 +5850,18 @@ AI_BEGIN_CUSTOM_NPC( npc_strider, CNPC_Strider )
 		"		COND_STRIDER_SHOULD_STAND"
 	)
 
+#ifdef MAPBASE
+	DEFINE_SCHEDULE
+	(
+		SCHED_STRIDER_FALL_TO_GROUND,
+
+		"	Tasks "
+		"		TASK_SOUND_WAKE			0"
+		"		TASK_PLAY_SEQUENCE		ACTIVITY:ACT_STRIDER_DEPLOY"
+		""
+		"	Interrupts "
+	)
+#else
 	DEFINE_SCHEDULE
 	(
 		SCHED_STRIDER_FALL_TO_GROUND,
@@ -5738,7 +5871,7 @@ AI_BEGIN_CUSTOM_NPC( npc_strider, CNPC_Strider )
 		""
 		"	Interrupts "
 	)
-
+#endif
 
 AI_END_CUSTOM_NPC()
 

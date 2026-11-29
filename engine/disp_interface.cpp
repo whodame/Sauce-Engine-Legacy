@@ -965,7 +965,7 @@ void DispInfo_DrawDecalsGroup( int iGroup, int iTreeType )
 						meshBuilder.Color4ub( fragment.m_pDecal->color.r, fragment.m_pDecal->color.g, fragment.m_pDecal->color.b, fragment.m_pDecal->color.a );
 						meshBuilder.TexCoord2f( 0, vert.m_ctCoords.x, vert.m_ctCoords.y );
 						meshBuilder.TexCoord2f( 1, vert.m_cLMCoords.x, vert.m_cLMCoords.y );
-						meshBuilder.TexCoord1f( 2, flOffset );
+						meshBuilder.TexCoord2f( 2, flOffset, 0.0f );
 						meshBuilder.AdvanceVertex();
 					}
 
@@ -1416,7 +1416,9 @@ void DispInfo_RenderList( int nSortGroup, SurfaceHandle_t *pList, int listCount,
 	g_bDispOrthoRender = bOrtho;
 
 	// Build up the CPrimLists for all the displacements.
-	CDispInfo *visibleDisps[MAX_MAP_DISPINFO];
+	// Heap-allocated so large MAX_MAP_DISPINFO (32767) never overflows the stack during recursive renders.
+	CUtlMemory<CDispInfo *> visibleDispsMem( 0, MAX_MAP_DISPINFO );
+	CDispInfo **visibleDisps = visibleDispsMem.Base();
 	int nVisibleDisps;
 
 	DispInfo_BuildPrimLists( nSortGroup, pList, listCount, ( DepthMode != DEPTH_MODE_NORMAL ), visibleDisps, nVisibleDisps );

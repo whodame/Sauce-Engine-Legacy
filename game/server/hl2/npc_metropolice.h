@@ -24,17 +24,26 @@
 #include "ai_behavior_police.h"
 #include "ai_behavior_follow.h"
 #include "ai_sentence.h"
+#ifdef MAPBASE
+#include "mapbase/ai_grenade.h"
+#endif
 #include "props.h"
 
 class CNPC_MetroPolice;
 
+#ifdef MAPBASE
+class CNPC_MetroPolice : public CAI_GrenadeUser<CAI_BaseActor>
+{
+	DECLARE_CLASS( CNPC_MetroPolice, CAI_GrenadeUser<CAI_BaseActor> );
+#else
 class CNPC_MetroPolice : public CAI_BaseActor
 {
 	DECLARE_CLASS( CNPC_MetroPolice, CAI_BaseActor );
+#endif
 	DECLARE_DATADESC();
 
 public:
-	CNPC_MetroPolice() = default;
+	CNPC_MetroPolice();
 
 	virtual bool CreateComponents();
 	bool CreateBehaviors();
@@ -46,10 +55,28 @@ public:
 	float		MaxYawSpeed( void );
 	void		HandleAnimEvent( animevent_t *pEvent );
 	Activity NPC_TranslateActivity( Activity newActivity );
+#ifdef MAPBASE
+	Activity Weapon_TranslateActivity( Activity baseAct, bool *pRequired );
+
+	virtual int			UnholsterWeapon( void );
+	virtual void		OnChangeRunningBehavior( CAI_BehaviorBase *pOldBehavior,  CAI_BehaviorBase *pNewBehavior );
+
+	const char*		GetGrenadeAttachment() { return "LHand"; }
+
+	virtual bool IsAltFireCapable() { return (m_iGrenadeCapabilities & GRENCAP_ALTFIRE) != 0 && BaseClass::IsAltFireCapable(); }
+	virtual bool IsGrenadeCapable() { return (m_iGrenadeCapabilities & GRENCAP_GRENADE) != 0; }
+
+	virtual bool	ShouldDropGrenades() { return (m_iGrenadeDropCapabilities & GRENDROPCAP_GRENADE) != 0 && BaseClass::ShouldDropGrenades(); }
+	virtual bool	ShouldDropInterruptedGrenades() { return (m_iGrenadeDropCapabilities & GRENDROPCAP_INTERRUPTED) != 0 && BaseClass::ShouldDropInterruptedGrenades(); }
+	virtual bool	ShouldDropAltFire() { return (m_iGrenadeDropCapabilities & GRENDROPCAP_ALTFIRE) != 0 && BaseClass::ShouldDropAltFire(); }
+#endif
 
 	Vector		EyeDirection3D( void )	{ return CAI_BaseHumanoid::EyeDirection3D(); } // cops don't have eyes
 
 	virtual void Event_Killed( const CTakeDamageInfo &info );
+#ifdef MAPBASE
+	virtual void Event_KilledOther( CBaseEntity *pVictim, const CTakeDamageInfo &info );
+#endif
 
 	virtual void OnScheduleChange();
 
@@ -131,8 +158,13 @@ private:
 	void		SpeakAssaultSentence( int nSentenceType );
 	void		SpeakStandoffSentence( int nSentenceType );
 
+#ifdef MAPBASE
+	virtual void	LostEnemySound( CBaseEntity *pEnemy );
+	virtual void	FoundEnemySound( CBaseEntity *pEnemy );
+#else
 	virtual void	LostEnemySound( void );
 	virtual void	FoundEnemySound( void );
+#endif
 	virtual void	AlertSound( void );
 	virtual void	PainSound( const CTakeDamageInfo &info );
 	virtual void	DeathSound( const CTakeDamageInfo &info );
@@ -164,8 +196,19 @@ private:
 
 	// Inputs
 	void InputEnableManhackToss( inputdata_t &inputdata );
+#ifdef MAPBASE
+	void InputDisableManhackToss( inputdata_t &inputdata );
+	void InputDeployManhack( inputdata_t &inputdata );
+	void InputAddManhacks( inputdata_t &inputdata );
+	void InputSetManhacks( inputdata_t &inputdata );
+#endif
 	void InputSetPoliceGoal( inputdata_t &inputdata );
 	void InputActivateBaton( inputdata_t &inputdata );
+#ifdef MAPBASE
+	void InputAdministerJustice( inputdata_t &inputdata );
+	void InputAddWarnings( inputdata_t &inputdata );
+	void InputSetWarnings( inputdata_t &inputdata );
+#endif
 
 	void NotifyDeadFriend ( CBaseEntity* pFriend );
 
@@ -201,6 +244,21 @@ private:
 	// Airboat schedule selection
 	int SelectAirboatCombatSchedule();
 	int SelectAirboatRangeAttackSchedule();
+
+#ifdef MAPBASE
+	int SelectBehaviorOverrideSchedule();
+
+	bool IsCrouchedActivity( Activity activity );
+
+	// This is something Valve did with Combine soldiers so they would throw grenades during standoffs.
+	// We're using a similar thing here so metrocops deploy manhacks.
+	class CMetroPoliceStandoffBehavior : public CAI_ComponentWithOuter<CNPC_MetroPolice, CAI_StandoffBehavior>
+	{
+		typedef CAI_ComponentWithOuter<CNPC_MetroPolice, CAI_StandoffBehavior> BaseClass;
+
+		virtual int SelectScheduleAttack();
+	};
+#endif
 
 	// Handle flinching
 	bool IsHeavyDamage( const CTakeDamageInfo &info );
@@ -361,6 +419,12 @@ private:
 		SCHED_METROPOLICE_ALERT_FACE_BESTSOUND,
 		SCHED_METROPOLICE_RETURN_TO_PRECHASE,
 		SCHED_METROPOLICE_SMASH_PROP,
+#ifdef MAPBASE
+		SCHED_METROPOLICE_FORCED_GRENADE_THROW,
+		SCHED_METROPOLICE_MOVE_TO_FORCED_GREN_LOS,
+		SCHED_METROPOLICE_RANGE_ATTACK2,
+		SCHED_METROPOLICE_AR2_ALTFIRE,
+#endif
 	};
 
 	enum 
@@ -387,6 +451,12 @@ private:
 		TASK_METROPOLICE_WAIT_FOR_SENTENCE,
 		TASK_METROPOLICE_GET_PATH_TO_PRECHASE,
 		TASK_METROPOLICE_CLEAR_PRECHASE,
+#ifdef MAPBASE
+		TASK_METROPOLICE_GET_PATH_TO_FORCED_GREN_LOS,
+		TASK_METROPOLICE_DEFER_SQUAD_GRENADES,
+		TASK_METROPOLICE_FACE_TOSS_DIR,
+		TASK_METROPOLICE_PLAY_SEQUENCE_FACE_ALTFIRE_TARGET,
+#endif
 	};
 
 private:
@@ -441,12 +511,24 @@ private:
 	// Outputs
 	COutputEvent	m_OnStunnedPlayer;
 	COutputEvent	m_OnCupCopped;
+#ifdef MAPBASE
+	COutputEHANDLE	m_OnHitByPhysicsObject;
+	COutputEHANDLE	m_OutManhack;
+
+	// Determines whether this NPC is allowed to use grenades or alt-fire stuff.
+	eGrenadeCapabilities m_iGrenadeCapabilities;
+	eGrenadeDropCapabilities m_iGrenadeDropCapabilities;
+#endif
 
 	AIHANDLE		m_hManhack;
 	CHandle<CPhysicsProp>	m_hBlockingProp;
 
 	CAI_ActBusyBehavior		m_ActBusyBehavior;
+#ifdef MAPBASE
+	CMetroPoliceStandoffBehavior	m_StandoffBehavior;
+#else
 	CAI_StandoffBehavior	m_StandoffBehavior;
+#endif
 	CAI_AssaultBehavior		m_AssaultBehavior;
 	CAI_FuncTankBehavior	m_FuncTankBehavior;
 	CAI_RappelBehavior		m_RappelBehavior;

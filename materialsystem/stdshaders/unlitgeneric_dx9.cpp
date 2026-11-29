@@ -11,6 +11,8 @@
 
 extern ConVar r_flashlight_version2;
 
+DEFINE_FALLBACK_SHADER( Grass, UnlitGeneric )
+
 BEGIN_VS_SHADER( UnlitGeneric, "Help for UnlitGeneric" )
 
 	BEGIN_SHADER_PARAMS

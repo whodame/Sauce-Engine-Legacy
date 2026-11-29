@@ -2058,7 +2058,23 @@ bool CShaderManager::LoadAndCreateShaders_Dynamic( ShaderLookup_t &lookup, bool 
 //-----------------------------------------------------------------------------
 FileHandle_t CShaderManager::OpenFileAndLoadHeader( const char *pFileName, ShaderHeader_t *pHeader )
 {
-	FileHandle_t fp = g_pFullFileSystem->Open( pFileName, "rb", "GAME" );
+	// Prefer loose mod / executable shader overrides over VPK-packed stock shaders (e.g. hl2_misc.vpk)
+	// so updated engine .vcs files always take precedence regardless of gameinfo.txt search order.
+	FileHandle_t fp = g_pFullFileSystem->Open( pFileName, "rb", "DEFAULT_WRITE_PATH" );
+	if ( fp == FILESYSTEM_INVALID_HANDLE )
+	{
+		fp = g_pFullFileSystem->Open( pFileName, "rb", "EXECUTABLE_PATH" );
+	}
+	if ( fp == FILESYSTEM_INVALID_HANDLE )
+	{
+		char szHl2Path[MAX_PATH];
+		Q_snprintf( szHl2Path, sizeof( szHl2Path ), "hl2\\%s", pFileName );
+		fp = g_pFullFileSystem->Open( szHl2Path, "rb", "EXECUTABLE_PATH" );
+	}
+	if ( fp == FILESYSTEM_INVALID_HANDLE )
+	{
+		fp = g_pFullFileSystem->Open( pFileName, "rb", "GAME" );
+	}
 	if ( fp == FILESYSTEM_INVALID_HANDLE )
 	{
 		return FILESYSTEM_INVALID_HANDLE;

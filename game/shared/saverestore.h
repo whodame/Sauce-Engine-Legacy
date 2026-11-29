@@ -202,6 +202,7 @@ public:
 	int				ReadAll( void *pLeafObject, datamap_t *pLeafMap )	{ return DoReadAll( pLeafObject, pLeafMap, pLeafMap ); }
 	
 	int				ReadFields( const char *pname, void *pBaseData, datamap_t *pMap, typedescription_t *pFields, int fieldCount );
+	int				ReadFieldsInternal( const char *pname, void *pBaseData, datamap_t *pMap, typedescription_t *pFields, int fieldCount, bool bEmptyFields );
 	void 			EmptyFields( void *pBaseData, typedescription_t *pFields, int fieldCount );
 
 	//---------------------------------

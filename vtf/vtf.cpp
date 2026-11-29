@@ -612,6 +612,21 @@ void CVTFTexture::ImageFileInfo( int nFrame, int nFace, int nMipLevel, int *pSta
 		return;
 	}
 
+	// For backwards compatibility and VTF 7.5+ (which removed the 7th spheremap face),
+	// determine how many faces are actually stored on disk.
+	int nFacesToRead = m_nFaceCount;
+	if ( IsCubeMap() )
+	{
+		if ( ( m_nVersion[0] == 7 ) && ( m_nVersion[1] < 1 || m_nVersion[1] > 4 ) )
+		{
+			nFacesToRead = 6;
+			if ( nFace == CUBEMAP_FACE_SPHEREMAP )
+			{
+				--nFace;
+			}
+		}
+	}
+
 	// The image data start offset
 	int nOffset = pImageDataInfo->resData;
 
@@ -620,27 +635,12 @@ void CVTFTexture::ImageFileInfo( int nFrame, int nFace, int nMipLevel, int *pSta
 	{
 		ComputeMipLevelDimensions( i, &iMipWidth, &iMipHeight, &iMipDepth );
 		int iMipLevelSize = ImageLoader::GetMemRequired( iMipWidth, iMipHeight, iMipDepth, m_Format, false );
-		nOffset += iMipLevelSize * m_nFrameCount * m_nFaceCount;
+		nOffset += iMipLevelSize * m_nFrameCount * nFacesToRead;
 	}
 
 	// get to the right frame
 	ComputeMipLevelDimensions( nMipLevel, &iMipWidth, &iMipHeight, &iMipDepth );
 	int nFaceSize = ImageLoader::GetMemRequired( iMipWidth, iMipHeight, iMipDepth, m_Format, false );
-
-	// For backwards compatibility, we don't read in the spheremap fallback on
-	// older format .VTF files...
-	int nFacesToRead = m_nFaceCount;
-	if ( IsCubeMap() )
-	{
-		if ((m_nVersion[0] == 7) && (m_nVersion[1] < 1 || m_nVersion[1] > 4))
-		{
-			nFacesToRead = 6;
-			if (nFace == CUBEMAP_FACE_SPHEREMAP)
-			{
-				--nFace;
-			}
-		}
-	}
 
 	int nFrameSize = nFacesToRead * nFaceSize;
 	nOffset += nFrameSize * nFrame;
@@ -666,8 +666,15 @@ int CVTFTexture::FileSize( int nMipSkipCount ) const
 
 	int nOffset = pImageDataInfo->resData;
 
+	int nFacesOnDisk = m_nFaceCount;
+	if ( IsCubeMap() && ( m_nVersion[0] == 7 ) && ( m_nVersion[1] < 1 || m_nVersion[1] > 4 ) )
+	{
+		// VTF 7.0 and VTF 7.5+ (L4D2, Portal 2, CS:GO) store 6 cubemap faces without a spheremap face.
+		nFacesOnDisk = 6;
+	}
+
 	int nFaceSize = ComputeFaceSize( nMipSkipCount );
-	int nImageSize = nFaceSize * m_nFaceCount * m_nFrameCount;
+	int nImageSize = nFaceSize * nFacesOnDisk * m_nFrameCount;
 	return nOffset + nImageSize;
 }
 
@@ -717,16 +724,33 @@ bool CVTFTexture::LoadImageData( CUtlBuffer &buf, const VTFFileHeader_t &header,
 	// NOTE: The mip levels are stored ascending from smallest (1x1) to largest (NxN)
 	// in order to allow for truncated reads of the minimal required data
 
-	// NOTE: I checked in a bad version 4 where it stripped out the spheremap.
-	// To make it all work, need to check for that bad case.
-	bool bNoSkip = false;
-	if ( IsCubeMap() && ( header.version[0] == 7 ) && ( header.version[1] == 4 ) )
+	// Determine how many faces are actually stored on disk.
+	// VTF 7.0 and VTF 7.5+ (L4D2, Portal 2, CS:GO) store 6 cubemap faces without a spheremap,
+	// while VTF 7.1-7.4 normally store 7 faces (6 cube faces + spheremap), except for a
+	// legacy bad 7.4 exporter that stripped the spheremap.
+	int nFacesToRead = m_nFaceCount;
+	if ( IsCubeMap() )
 	{
-		int nBytesRemaining = buf.TellMaxPut() - buf.TellGet();
-		int nFileSize = ComputeFaceSize( nSkipMipLevels ) * m_nFaceCount * m_nFrameCount;
-		if ( nBytesRemaining == nFileSize )
+		if ( ( header.version[0] == 7 ) && ( header.version[1] < 1 || header.version[1] >= 5 ) )
 		{
-			bNoSkip = true;
+			nFacesToRead = 6;
+		}
+		else if ( ( header.version[0] == 7 ) && ( header.version[1] >= 1 ) && ( header.version[1] <= 4 ) )
+		{
+			int nSingleFaceBytes = 0;
+			for ( int iMip = m_nMipCount; --iMip >= 0; )
+			{
+				if ( header.numMipLevels - nSkipMipLevels <= iMip )
+					continue;
+				nSingleFaceBytes += ComputeMipSize( iMip );
+			}
+			int nBytesRemaining = buf.TellMaxPut() - buf.TellGet();
+			int nExpected7Faces = nSingleFaceBytes * m_nFaceCount * m_nFrameCount;
+			int nExpected6Faces = nSingleFaceBytes * 6 * m_nFrameCount;
+			if ( nBytesRemaining < nExpected7Faces && nBytesRemaining >= nExpected6Faces )
+			{
+				nFacesToRead = 6;
+			}
 		}
 	}
 
@@ -743,30 +767,31 @@ retryCubemapLoad:
 
 		for (int iFrame = 0; iFrame < m_nFrameCount; ++iFrame)
 		{
-			for (int iFace = 0; iFace < m_nFaceCount; ++iFace)
+			for (int iFace = 0; iFace < nFacesToRead; ++iFace)
 			{
 				// printf("\n tex %p mip %i frame %i face %i  size %i  buf offset %i", this, iMip, iFrame, iFace, iMipSize, buf.TellGet() );
 				unsigned char *pMipBits = ImageData( iFrame, iFace, iMip );
 				buf.Get( pMipBits, iMipSize );
 			}
 
-			// Strip out the spheremap in older versions
-			if ( IsCubeMap() && !bNoSkip && ( header.version[0] == 7 ) && ( header.version[1] >= 1 ) && ( header.version[1] < 5 ) )
+			// Zero-fill any omitted in-memory faces (e.g. spheremap on VTF 7.0 / 7.5 cubemaps)
+			for (int iFace = nFacesToRead; iFace < m_nFaceCount; ++iFace)
 			{
-				buf.SeekGet( CUtlBuffer::SEEK_CURRENT, iMipSize );
+				unsigned char *pMipBits = ImageData( iFrame, iFace, iMip );
+				memset( pMipBits, 0, iMipSize );
 			}
 		}
 	}
 
 	bool bOk = buf.IsValid();
+	if ( !bOk && IsCubeMap() && nFacesToRead > 6 )
+	{
+		nFacesToRead = 6;
+		buf.SeekGet( CUtlBuffer::SEEK_HEAD, nGet );
+		goto retryCubemapLoad;
+	}
 	if ( !bOk && IsCubeMap() && ( header.version[0] == 7 ) && ( header.version[1] <= 4 ) )
 	{
-		if ( !bNoSkip )
-		{
-			bNoSkip = true;
-			buf.SeekGet( CUtlBuffer::SEEK_HEAD, nGet );
-			goto retryCubemapLoad;
-		}
 		Warning( "** Encountered stale cubemap! Please rebuild the following vtf:\n" );
 	}
 	return bOk;
@@ -1281,7 +1306,17 @@ find_routine:
 				return pMid;
 		}
 		else
+		{
+			// Fallback linear scan for third-party / CS:GO VTFs with unsorted resource dictionaries
+			ResourceEntryInfo const *pCur = m_arrResourcesInfo.Base();
+			ResourceEntryInfo const *pEnd = pCur + m_arrResourcesInfo.Count();
+			for ( ; pCur < pEnd; ++pCur )
+			{
+				if ( ( pCur->eType & ~RSRCF_MASK ) == eType )
+					return pCur;
+			}
 			return NULL;
+		}
 	}
 	else
 	{
@@ -1379,13 +1414,20 @@ bool CVTFTexture::WriteImageData( CUtlBuffer &buf )
 	// differently that the way they are stored on disk; we store on disk
 	// differently so we can only load up 
 	// NOTE: The smallest mip levels are stored first!!
+	// VTF 7.5+ cubemaps store 6 faces on disk (no spheremap face).
+	int nFacesToWrite = m_nFaceCount;
+	if ( IsCubeMap() && ( VTF_MAJOR_VERSION == 7 ) && ( VTF_MINOR_VERSION >= 5 ) )
+	{
+		nFacesToWrite = 6;
+	}
+
 	for (int iMip = m_nMipCount; --iMip >= 0; )
 	{
 		int iMipSize = ComputeMipSize( iMip );
 
 		for (int iFrame = 0; iFrame < m_nFrameCount; ++iFrame)
 		{
-			for (int iFace = 0; iFace < m_nFaceCount; ++iFace)
+			for (int iFace = 0; iFace < nFacesToWrite; ++iFace)
 			{
 				unsigned char *pMipBits = ImageData( iFrame, iFace, iMip );
 				buf.Put( pMipBits, iMipSize );

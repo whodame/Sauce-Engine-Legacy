@@ -18,6 +18,10 @@
 
 CAI_SquadManager g_AI_SquadManager;
 
+#ifdef MAPBASE
+ConVar ai_squad_broadcast_elusion("ai_squad_broadcast_elusion", "0", FCVAR_NONE, "Tells the entire squad when an enemy is eluded");
+#endif
+
 //-----------------------------------------------------------------------------
 // CAI_SquadManager
 //
@@ -663,6 +667,25 @@ void CAI_Squad::UpdateEnemyMemory( CAI_BaseNPC *pUpdater, CBaseEntity *pEnemy, c
 		}
 	}
 }
+
+//------------------------------------------------------------------------------
+
+#ifdef MAPBASE
+void CAI_Squad::MarkEnemyAsEluded( CAI_BaseNPC *pUpdater, CBaseEntity *pEnemy )
+{
+	if (!ai_squad_broadcast_elusion.GetBool())
+		return;
+	
+	//Broadcast to all members of the squad
+	for ( int i = 0; i < m_SquadMembers.Count(); i++ )
+	{
+		if ( m_SquadMembers[i] != pUpdater )
+		{
+			m_SquadMembers[i]->GetEnemies()->MarkAsEluded( pEnemy );
+		}
+	}
+}
+#endif
 
 //------------------------------------------------------------------------------
 

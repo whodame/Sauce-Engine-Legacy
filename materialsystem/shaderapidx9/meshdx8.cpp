@@ -68,7 +68,7 @@ int CIndexBuffer::s_BufferCount = 0;
 //-----------------------------------------------------------------------------
 enum
 {
-	VERTEX_BUFFER_SIZE = 524288,
+	VERTEX_BUFFER_SIZE = 131072,
 	MAX_QUAD_INDICES = 65536,
 };
 
@@ -396,6 +396,7 @@ public:
 	virtual void HandleLateCreation( );
 
 	bool HasColorMesh( ) const;
+	bool HasColorMesh3Basis( ) const;
 	bool HasFlexMesh( ) const;
 
 	// Draws the mesh
@@ -1630,14 +1631,32 @@ bool CVertexBufferDx8::Allocate()
 		m_nBufferSize, usage, 0, pool, &m_pVertexBuffer, NULL );
 
 #if !defined( _X360 )
-	if ( ( hr == D3DERR_OUTOFVIDEOMEMORY ) || ( hr == E_OUTOFMEMORY ) )
+	if ( FAILED(hr) || ( m_pVertexBuffer == NULL ) )
 	{
-		// Don't have the memory for this.  Try flushing all managed resources
-		// out of vid mem and try again.
-		// FIXME: need to record this
+		// Flush managed resources and retry at requested size first
 		Dx9Device()->EvictManagedResources();
 		hr = Dx9Device()->CreateVertexBuffer( 
 			m_nBufferSize, usage, 0, pool, &m_pVertexBuffer, NULL );
+	}
+
+	if ( ( FAILED(hr) || ( m_pVertexBuffer == NULL ) ) && m_bIsDynamic )
+	{
+		const int nMinDynamicBytes = 1024 * 1024;
+		int nRequestedBytes = m_nBufferSize;
+		int nTryBytes = m_nBufferSize;
+		while ( ( FAILED(hr) || ( m_pVertexBuffer == NULL ) ) && nTryBytes > nMinDynamicBytes )
+		{
+			nTryBytes = Max( nMinDynamicBytes, nTryBytes / 2 );
+			Dx9Device()->EvictManagedResources();
+			hr = Dx9Device()->CreateVertexBuffer(
+				nTryBytes, usage, 0, pool, &m_pVertexBuffer, NULL );
+			if ( SUCCEEDED(hr) && m_pVertexBuffer )
+			{
+				Warning( "CVertexBufferDx8::Allocate: reduced dynamic VB from %d to %d bytes for driver compatibility\n", nRequestedBytes, nTryBytes );
+				m_nBufferSize = nTryBytes;
+				break;
+			}
+		}
 	}
 #endif // !X360
 
@@ -2568,6 +2587,12 @@ bool CMeshDX8::HasColorMesh( ) const
 	return (m_pColorMesh != NULL);
 }
 
+bool CMeshDX8::HasColorMesh3Basis( ) const
+{
+	LOCK_SHADERAPI();
+	return ( m_pColorMesh != NULL ) && ( ( m_pColorMesh->GetVertexFormat() & VERTEX_NORMAL ) != 0 );
+}
+
 
 //-----------------------------------------------------------------------------
 // Locks/ unlocks the vertex buffer
@@ -2589,6 +2614,13 @@ bool CMeshDX8::Lock( int nVertexCount, bool bAppend, VertexDesc_t &desc )
 	if (!m_pVertexBuffer)
 	{
 		int size = g_MeshMgr.VertexFormatSize( m_VertexFormat );
+		if ( size <= 0 )
+		{
+			Warning( "CMeshDX8::Lock: vertex format 0x%llx has size 0 for static mesh (group=%s, verts=%d); using fallback format\n",
+				(unsigned long long)m_VertexFormat, m_pTextureGroupName ? m_pTextureGroupName : "<null>", nVertexCount );
+			m_VertexFormat = VERTEX_POSITION | VERTEX_NORMAL | VERTEX_COLOR | VERTEX_TEXCOORD_SIZE( 0, 2 ) | VERTEX_TEXCOORD_SIZE( 1, 2 );
+			size = g_MeshMgr.VertexFormatSize( m_VertexFormat );
+		}
 		m_pVertexBuffer = new CVertexBuffer( Dx9Device(), m_VertexFormat, 0, size, nVertexCount, m_pTextureGroupName, ShaderAPI()->UsingSoftwareVertexProcessing() );
 	}
 
@@ -2622,7 +2654,12 @@ bool CMeshDX8::Lock( int nVertexCount, bool bAppend, VertexDesc_t &desc )
 			else
 			{
 				Assert( 0 );
-				Error( "failed to lock vertex buffer in CMeshDX8::LockVertexBuffer: nVertexCount=%d, nFirstVertex=%d\n", nVertexCount, desc.m_nFirstVertex );
+				Error( "failed to lock vertex buffer in CMeshDX8::LockVertexBuffer: nVertexCount=%d, nFirstVertex=%d (dynamic=%d, bufSize=%d, hasVB=%d, hr=0x%08X)\n",
+					nVertexCount, desc.m_nFirstVertex,
+					m_pVertexBuffer ? (int)m_pVertexBuffer->IsDynamic() : -1,
+					m_pVertexBuffer ? m_pVertexBuffer->BufferSize() : 0,
+					m_pVertexBuffer ? (int)m_pVertexBuffer->HasValidBuffer() : 0,
+					m_pVertexBuffer ? (unsigned int)m_pVertexBuffer->GetLastHR() : 0u );
 			}
 		}
 		CVertexBufferBase::ComputeVertexDescription( 0, 0, desc );
@@ -3229,6 +3266,7 @@ void CMeshDX8::SetVertexStreamState( int nVertOffsetInBytes )
 
 void CMeshDX8::SetIndexStreamState( int firstVertexIdx )
 {
+	m_FirstIndex = firstVertexIdx;
 #ifdef _X360
 	if ( ( g_pLastIndexBuffer != NULL ) || (g_pLastIndex != m_pIndexBuffer) || ( m_pIndexBuffer->IsDynamic() ) || ( firstVertexIdx != g_LastVertexIdx ) )
 #else
@@ -3243,7 +3281,6 @@ void CMeshDX8::SetIndexStreamState( int firstVertexIdx )
 
 		Dx9Device()->SetIndices( m_pIndexBuffer->GetInterface() );
 		m_pIndexBuffer->HandlePerFrameTextureStats( ShaderAPI()->GetCurrentFrameCounter() );
-		m_FirstIndex = firstVertexIdx;
 
 		SafeAssign( &g_pLastIndex, m_pIndexBuffer );
 		g_pLastIndexBuffer = NULL;
@@ -4947,6 +4984,8 @@ void CMeshMgr::FillVertexIDBuffer( CVertexBuffer *pVertexIDBuffer, int nCount )
 	// Fill the buffer with the values 0->(nCount-1)
 	int nBaseVertexIndex = 0;
 	float *pBuffer = (float*)pVertexIDBuffer->Lock( nCount, nBaseVertexIndex );	
+	if ( !pBuffer )
+		return;
 	for ( int i = 0; i < nCount; ++i )
 	{
 		*pBuffer++ = (float)i;
@@ -5463,9 +5502,10 @@ void CMeshMgr::GetMaxToRender( IMesh *pMesh, bool bMaxUntilFlush, int *pMaxVerts
 		return;
 	}
 
+	int nActualBufferSize = Min( ShaderAPI()->GetCurrentDynamicVBSize(), pVertexBuffer->BufferSize() );
 	if ( !bMaxUntilFlush )
 	{
-		*pMaxVerts = ShaderAPI()->GetCurrentDynamicVBSize() / pVertexBuffer->VertexSize();
+		*pMaxVerts = nActualBufferSize / pVertexBuffer->VertexSize();
 		if ( *pMaxVerts > 65535 )
 		{
 			*pMaxVerts = 65535;
@@ -5478,7 +5518,7 @@ void CMeshMgr::GetMaxToRender( IMesh *pMesh, bool bMaxUntilFlush, int *pMaxVerts
 	*pMaxIndices = pIndexBuffer ? pIndexBuffer->IndexCount() - pIndexBuffer->IndexPosition() : 0;
 	if ( *pMaxVerts == 0 )
 	{
-		*pMaxVerts = ShaderAPI()->GetCurrentDynamicVBSize() / pVertexBuffer->VertexSize();
+		*pMaxVerts = nActualBufferSize / pVertexBuffer->VertexSize();
 	}
 	if ( *pMaxVerts > 65535 )
 	{
@@ -5536,7 +5576,7 @@ CVertexBuffer *CMeshMgr::FindOrCreateVertexBuffer( int nDynamicBufferId, VertexF
 		int nIndex = m_DynamicVertexBuffers.AddToTail();
 		m_DynamicVertexBuffers[nIndex].m_VertexSize = 0;
 		m_DynamicVertexBuffers[nIndex].m_pBuffer = new CVertexBuffer( Dx9Device(), 0, 0, 
-			nBufferMemory / VERTEX_BUFFER_SIZE, VERTEX_BUFFER_SIZE, TEXTURE_GROUP_STATIC_VERTEX_BUFFER_OTHER, ShaderAPI()->UsingSoftwareVertexProcessing(), true ); 
+			64, nBufferMemory / 64, TEXTURE_GROUP_STATIC_VERTEX_BUFFER_OTHER, ShaderAPI()->UsingSoftwareVertexProcessing(), true ); 
 
 		g_VBAllocTracker->TrackMeshAllocations( NULL );
 	}

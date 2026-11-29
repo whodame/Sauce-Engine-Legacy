@@ -19,7 +19,11 @@
 #include "threads.h"
 #include "pacifier.h"
 
+#ifdef MAPBASE
+#define	MAX_THREADS	MAX_TOOL_THREADS
+#else
 #define	MAX_THREADS	16
+#endif
 
 
 class CRunThreadsData
@@ -90,7 +94,11 @@ void ThreadWorkerFunction( int iThread, void *pUserData )
 
 void RunThreadsOnIndividual (int workcnt, qboolean showpacifier, ThreadWorkerFn func)
 {
+#ifdef MAPBASE
+	if (numthreads == -(MAX_TOOL_THREADS + 1))
+#else
 	if (numthreads == -1)
+#endif
 		ThreadSetDefault ();
 	
 	workfunction = func;
@@ -106,7 +114,11 @@ WIN32
 ===================================================================
 */
 
+#ifdef MAPBASE
+int		numthreads = -(MAX_TOOL_THREADS + 1);
+#else
 int		numthreads = -1;
+#endif
 CRITICAL_SECTION		crit;
 static int enter;
 
@@ -128,10 +140,32 @@ void SetLowPriority()
 }
 
 
+// Threads can be negative; if so, they will be subtracted from the total thread count.
 void ThreadSetDefault (void)
 {
 	SYSTEM_INFO info;
 
+#ifdef MAPBASE
+	if (numthreads == -(MAX_TOOL_THREADS + 1))	// not set manually
+	{
+		GetSystemInfo (&info);
+		numthreads = info.dwNumberOfProcessors;
+		if (numthreads < 1)
+			numthreads = 1;
+		else if (numthreads > MAX_THREADS)
+			numthreads = MAX_THREADS;
+	}
+
+	if (numthreads <= 0)
+	{
+		GetSystemInfo(&info);
+		numthreads = (int)info.dwNumberOfProcessors + numthreads;
+		if (numthreads <= 0)
+			Error("\nIncrease the number of threads! Threads: %i, they cannot be negative or 0.\n", numthreads);
+		if (numthreads > MAX_THREADS)
+			numthreads = MAX_THREADS;
+	}
+#else
 	if (numthreads == -1)	// not set manually
 	{
 		GetSystemInfo (&info);
@@ -139,6 +173,7 @@ void ThreadSetDefault (void)
 		if (numthreads < 1 || numthreads > 32)
 			numthreads = 1;
 	}
+#endif
 
 	Msg ("%i threads\n", numthreads);
 }

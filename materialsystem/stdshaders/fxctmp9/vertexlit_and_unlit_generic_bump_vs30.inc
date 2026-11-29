@@ -88,7 +88,10 @@ public:
 		bool bAllStaticVarsDefined = m_bHALFLAMBERT && m_bUSE_WITH_2B && m_bDECAL;
 		Assert( bAllStaticVarsDefined );
 #endif // _DEBUG
-		return ( 16 * m_nHALFLAMBERT ) + ( 32 * m_nUSE_WITH_2B ) + ( 64 * m_nDECAL ) + 0;
+		static int s_nDyn = 0;
+		if ( !s_nDyn ) s_nDyn = ShaderLib_GetVCSDynamicCombos( "vertexlit_and_unlit_generic_bump_vs30", true, 16 );
+		int nDyn = s_nDyn ? s_nDyn : 16;
+		return nDyn * ( ( 1 * m_nHALFLAMBERT ) + ( 2 * m_nUSE_WITH_2B ) + ( 4 * m_nDECAL ) + 0 );
 	}
 };
 #define shaderStaticTest_vertexlit_and_unlit_generic_bump_vs30 vsh_forgot_to_set_static_HALFLAMBERT + vsh_forgot_to_set_static_USE_WITH_2B + vsh_forgot_to_set_static_DECAL + 0
@@ -178,6 +181,27 @@ public:
 		m_bMORPHING = true;
 #endif
 	}
+private:
+	int m_nSTATIC_LIGHT;
+#ifdef _DEBUG
+	bool m_bSTATIC_LIGHT;
+#endif
+public:
+	void SetSTATIC_LIGHT( int i )
+	{
+		Assert( i >= 0 && i <= 2 );
+		m_nSTATIC_LIGHT = i;
+#ifdef _DEBUG
+		m_bSTATIC_LIGHT = true;
+#endif
+	}
+	void SetSTATIC_LIGHT( bool i )
+	{
+		m_nSTATIC_LIGHT = i ? 1 : 0;
+#ifdef _DEBUG
+		m_bSTATIC_LIGHT = true;
+#endif
+	}
 public:
 	vertexlit_and_unlit_generic_bump_vs30_Dynamic_Index()
 	{
@@ -197,6 +221,10 @@ public:
 		m_bMORPHING = false;
 #endif // _DEBUG
 		m_nMORPHING = 0;
+#ifdef _DEBUG
+		m_bSTATIC_LIGHT = false;
+#endif // _DEBUG
+		m_nSTATIC_LIGHT = 0;
 	}
 	int GetIndex()
 	{
@@ -206,7 +234,11 @@ public:
 		bool bAllDynamicVarsDefined = m_bCOMPRESSED_VERTS && m_bDOWATERFOG && m_bSKINNING && m_bMORPHING;
 		Assert( bAllDynamicVarsDefined );
 #endif // _DEBUG
-		return ( 1 * m_nCOMPRESSED_VERTS ) + ( 2 * m_nDOWATERFOG ) + ( 4 * m_nSKINNING ) + ( 8 * m_nMORPHING ) + 0;
+		static int s_nDyn = 0;
+		if ( !s_nDyn ) s_nDyn = ShaderLib_GetVCSDynamicCombos( "vertexlit_and_unlit_generic_bump_vs30", true, 16 );
+		int nDyn = s_nDyn ? s_nDyn : 16;
+		int nBase = ( 1 * m_nCOMPRESSED_VERTS ) + ( 2 * m_nDOWATERFOG ) + ( 4 * m_nSKINNING ) + ( 8 * m_nMORPHING );
+		return ( nDyn >= 48 ) ? ( nBase + ( 16 * m_nSTATIC_LIGHT ) ) : nBase;
 	}
 };
-#define shaderDynamicTest_vertexlit_and_unlit_generic_bump_vs30 vsh_forgot_to_set_dynamic_COMPRESSED_VERTS + vsh_forgot_to_set_dynamic_DOWATERFOG + vsh_forgot_to_set_dynamic_SKINNING + vsh_forgot_to_set_dynamic_MORPHING + 0
+#define shaderDynamicTest_vertexlit_and_unlit_generic_bump_vs30 vsh_forgot_to_set_dynamic_COMPRESSED_VERTS + vsh_forgot_to_set_dynamic_DOWATERFOG + vsh_forgot_to_set_dynamic_SKINNING + vsh_forgot_to_set_dynamic_MORPHING + vsh_forgot_to_set_dynamic_STATIC_LIGHT + 0

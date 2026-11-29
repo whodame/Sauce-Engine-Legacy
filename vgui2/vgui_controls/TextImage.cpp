@@ -989,3 +989,94 @@ void TextImage::SetColorChangeStream( CUtlSortVector<label_colorchange_t,CColorC
 
 	m_ColorChangeStream = *pUtlVecStream;
 }
+
+void TextImage::GetNewlinePositions( CUtlVector<int> *pOutCoords, bool bIgnoreEmptyLines )
+{
+	if ( !pOutCoords )
+		return;
+
+	HFont font = GetFont();
+	if ( !_utext || font == INVALID_FONT )
+		return;
+
+	if ( wcschr( _utext, L'\n' ) == NULL )
+		return;
+
+	if ( m_bRecalculateTruncation )
+	{
+		if ( m_bWrap || m_bWrapCenter )
+		{
+			RecalculateNewLinePositions();
+		}
+
+		RecalculateEllipsesPosition();
+	}
+
+	int lineHeight = surface()->GetFontTall( font );
+	float x = 0.0f;
+	int y = 0;
+	int iIndent = 0;
+	int currentLineBreak = 0;
+
+	if ( m_bWrapCenter && m_LineXIndent.Count() )
+	{
+		x = m_LineXIndent[0];
+	}
+
+	for ( wchar_t *wsz = _utext; *wsz != 0; wsz++ )
+	{
+		wchar_t ch = wsz[0];
+		if ( m_bAllCaps )
+		{
+			ch = towupper( ch );
+		}
+
+		if ( ch == '\r' || ch <= 8 )
+		{
+			continue;
+		}
+		else if ( ch == '\n' )
+		{
+			iIndent++;
+			if ( m_bWrapCenter && iIndent < m_LineXIndent.Count() )
+			{
+				x = m_LineXIndent[iIndent];
+			}
+			else
+			{
+				x = 0;
+			}
+			y += lineHeight;
+
+			if ( !bIgnoreEmptyLines || ( *(wsz + 1) != 0 && wsz[1] != '\n' ) )
+			{
+				pOutCoords->AddToTail( y );
+			}
+			continue;
+		}
+		else if ( ch == '&' )
+		{
+			if ( wsz[1] == '&' )
+			{
+				wsz++;
+			}
+		}
+
+		if ( currentLineBreak != m_LineBreaks.Count() && wsz == m_LineBreaks[currentLineBreak] )
+		{
+			iIndent++;
+			if ( m_bWrapCenter && iIndent < m_LineXIndent.Count() )
+			{
+				x = m_LineXIndent[iIndent];
+			}
+			else
+			{
+				x = 0;
+			}
+			y += lineHeight;
+			currentLineBreak++;
+		}
+
+		x += surface()->GetCharacterWidth( font, ch );
+	}
+}

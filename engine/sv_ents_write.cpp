@@ -941,7 +941,9 @@ void CBaseServer::WriteDeltaEntities( CBaseClient *client, CClientFrame *to, CCl
 	bf_write savepos = *u.m_pBuf;
 
 	// Save room for number of headers to parse, too
-	u.m_pBuf->WriteUBitLong ( 0, MAX_EDICT_BITS+DELTASIZE_BITS+1 );	
+	u.m_pBuf->WriteUBitLong( 0, MAX_EDICT_BITS );
+	u.m_pBuf->WriteUBitLong( 0, DELTASIZE_BITS );
+	u.m_pBuf->WriteOneBit( 0 );
 		
 	int startbit = u.m_pBuf->GetNumBitsWritten();
 

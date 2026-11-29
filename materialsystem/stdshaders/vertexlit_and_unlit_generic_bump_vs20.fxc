@@ -10,6 +10,7 @@
 //	DYNAMIC: "SKINNING"					"0..1"
 //  DYNAMIC: "MORPHING"					"0..1" [vs30]
 //  DYNAMIC: "NUM_LIGHTS"				"0..2" [vs20]
+//  DYNAMIC: "STATIC_LIGHT"				"0..2"
 
 // If using static control flow on Direct3D, we should use the NUM_LIGHTS=0 combo
 //  SKIP: $USE_STATIC_CONTROL_FLOW && ( $NUM_LIGHTS > 0 ) [vs20]
@@ -29,7 +30,7 @@ const float4x4 g_FlashlightWorldToTexture :  register( SHADER_SPECIFIC_CONST_6 )
 const float3 cMorphTargetTextureDim			: register( SHADER_SPECIFIC_CONST_10 );
 const float4 cMorphSubrect					: register( SHADER_SPECIFIC_CONST_11 );
 
-sampler2D morphSampler : register( D3DVERTEXTEXTURESAMPLER0, s0 );
+sampler2D morphSampler : register( s0 );
 #endif
 
 
@@ -45,6 +46,8 @@ struct VS_INPUT
 	float4 vNormal			: NORMAL;
 	float4 vColor			: COLOR0;
 	float3 vSpecular		: COLOR1;
+	float3 vStaticLight1	: COLOR2;
+	float3 vStaticLight2	: COLOR3;
 	// make these float2's and stick the [n n 0 1] in the dot math.
 	float4 vTexCoord0		: TEXCOORD0;
 	float4 vTexCoord1		: TEXCOORD1;
@@ -76,9 +79,9 @@ struct VS_OUTPUT
 	// Stuff that is seen by the pixel shader
 
 	float4 baseTexCoord2_tangentSpaceVertToEyeVectorXY			: TEXCOORD0;
-	float3 lightAtten											: TEXCOORD1;
+	float4 lightAtten											: TEXCOORD1;
 	float4 worldVertToEyeVectorXYZ_tangentSpaceVertToEyeVectorZ	: TEXCOORD2;
-	float3 vWorldNormal											: TEXCOORD3;	// World-space normal
+	float4 vWorldNormal											: TEXCOORD3;	// xyz=World-space normal, w=static2.g
 	float4 vWorldTangent										: TEXCOORD4;
 #if	USE_WITH_2B
 	float4 vProjPos												: TEXCOORD5;
@@ -86,8 +89,8 @@ struct VS_OUTPUT
 	float3 vWorldBinormal										: TEXCOORD5;
 #endif
 	float4 worldPos_projPosZ									: TEXCOORD6;
-	float3 detailTexCoord_atten3								: TEXCOORD7;
-	float4 fogFactorW											: COLOR1;
+	float4 detailTexCoord_atten3								: TEXCOORD7;	// xy=detail, z=atten3, w=static2.b
+	float4 fogFactorW											: COLOR1;		// rgb=static0, w=fogFactor
 
 #if defined( _X360 ) && FLASHLIGHT
 	float4 flashlightSpacePos									: TEXCOORD8;
@@ -145,9 +148,10 @@ VS_OUTPUT main( const VS_INPUT v )
 	o.vWorldBinormal.xyz = worldTangentT.xyz;
 #endif
 
-	o.fogFactorW = CalcFog( worldPos, vProjPos, g_FogType );
+	float flFogFactor = CalcFog( worldPos, vProjPos, g_FogType );
+	o.fogFactorW.w = flFogFactor;
 #if !defined( _X360 )
-	o.fog = o.fogFactorW;
+	o.fog = flFogFactor;
 #endif
 
  	// Needed for water fog alpha and diffuse lighting
@@ -189,6 +193,36 @@ VS_OUTPUT main( const VS_INPUT v )
 	// Detail texture coordinate transform
 	o.detailTexCoord_atten3.x = dot( v.vTexCoord0, cDetailTexCoordTransform[0] );
 	o.detailTexCoord_atten3.y = dot( v.vTexCoord0, cDetailTexCoordTransform[1] );
+
+	// Per-vertex baked static prop lighting (1-color or CS:GO 3-basis).
+	// GammaToLinear(saturate(c)) stays strictly within [0, 1] for COLOR1;
+	// PS multiplies by pow(2.0, 2.2) = 4.5947934f to restore cOverbright=2.0.
+#if ( STATIC_LIGHT == 1 )
+	float3 vStaticLin0 = pow( max( saturate( v.vSpecular.rgb ), 1e-5f ), 2.2f );
+	o.fogFactorW.rgb = vStaticLin0;
+	o.baseTexCoord2_tangentSpaceVertToEyeVectorXY.zw = vStaticLin0.rg;
+	o.lightAtten.w = vStaticLin0.b;
+	o.worldVertToEyeVectorXYZ_tangentSpaceVertToEyeVectorZ.w = vStaticLin0.r;
+	o.vWorldNormal.w = vStaticLin0.g;
+	o.detailTexCoord_atten3.w = vStaticLin0.b;
+#elif ( STATIC_LIGHT == 2 )
+	float3 vStaticLin0 = pow( max( saturate( v.vSpecular.rgb ), 1e-5f ), 2.2f );
+	float3 vStaticLin1 = pow( max( saturate( v.vStaticLight1.rgb ), 1e-5f ), 2.2f );
+	float3 vStaticLin2 = pow( max( saturate( v.vStaticLight2.rgb ), 1e-5f ), 2.2f );
+	o.fogFactorW.rgb = vStaticLin0;
+	o.baseTexCoord2_tangentSpaceVertToEyeVectorXY.zw = vStaticLin1.rg;
+	o.lightAtten.w = vStaticLin1.b;
+	o.worldVertToEyeVectorXYZ_tangentSpaceVertToEyeVectorZ.w = vStaticLin2.r;
+	o.vWorldNormal.w = vStaticLin2.g;
+	o.detailTexCoord_atten3.w = vStaticLin2.b;
+#else
+	o.fogFactorW.rgb = float3( 0.0f, 0.0f, 0.0f );
+	o.baseTexCoord2_tangentSpaceVertToEyeVectorXY.zw = float2( 0.0f, 0.0f );
+	o.lightAtten.w = 0.0f;
+	o.worldVertToEyeVectorXYZ_tangentSpaceVertToEyeVectorZ.w = 0.0f;
+	o.vWorldNormal.w = 0.0f;
+	o.detailTexCoord_atten3.w = 0.0f;
+#endif
 
 #if defined( _X360 ) && FLASHLIGHT
 	o.flashlightSpacePos = mul( float4( worldPos, 1.0f ), g_FlashlightWorldToTexture );

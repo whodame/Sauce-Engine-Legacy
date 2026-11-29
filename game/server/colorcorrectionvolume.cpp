@@ -48,7 +48,7 @@ public:
 
 private:
 
-	bool		m_bEnabled;
+	CNetworkVar( bool, m_bEnabled );
 	bool		m_bStartDisabled;
 
 	CNetworkVar( float, m_Weight );
@@ -61,7 +61,7 @@ private:
 	float		m_LastExitWeight;
 	float		m_LastExitTime;
 
-	float		m_FadeDuration;
+	CNetworkVar( float, m_FadeDuration );
 };
 
 LINK_ENTITY_TO_CLASS(color_correction_volume, CColorCorrectionVolume);
@@ -90,6 +90,9 @@ END_DATADESC()
 
 
 IMPLEMENT_SERVERCLASS_ST_NOBASE(CColorCorrectionVolume, DT_ColorCorrectionVolume)
+	SendPropBool( SENDINFO(m_bEnabled) ),
+	SendPropFloat( SENDINFO(m_MaxWeight) ),
+	SendPropFloat( SENDINFO(m_FadeDuration) ),
 	SendPropFloat( SENDINFO(m_Weight) ),
 	SendPropString( SENDINFO(m_lookupFilename) ),
 END_SEND_TABLE()

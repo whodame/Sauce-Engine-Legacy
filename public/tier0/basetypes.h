@@ -192,6 +192,8 @@ inline unsigned int& FloatBits( vec_t& f )
 	return reinterpret_cast<FloatCast_u *>(&f)->i;
 }
 
+#define TO_THREESTATE(num) static_cast<ThreeState_t>(num)
+
 inline unsigned int const& FloatBits( vec_t const& f )
 {
 	return reinterpret_cast<FloatCast_u const*>(&f)->i;

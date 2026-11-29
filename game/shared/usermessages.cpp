@@ -12,6 +12,7 @@
 #include "tier0/memdbgon.h"
 
 void RegisterUserMessages( void );
+void RegisterMapbaseUserMessages( void );
 
 //-----------------------------------------------------------------------------
 // Purpose: Force registration on .dll load
@@ -21,6 +22,7 @@ CUserMessages::CUserMessages()
 {
 	// Game specific registration function;
 	RegisterUserMessages();
+	RegisterMapbaseUserMessages();
 }
 
 CUserMessages::~CUserMessages()

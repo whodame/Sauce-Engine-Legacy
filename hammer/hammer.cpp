@@ -740,7 +740,7 @@ COLORREF CHammer::GetProfileColor(const char *pszSection, const char *pszKey, in
 //-----------------------------------------------------------------------------
 void CHammer::OpenURL(const char *pszURL, HWND hwnd)
 {
-	if (HINSTANCE(32) > ::ShellExecute(hwnd, "open", pszURL, NULL, NULL, 0))
+	if ( (INT_PTR)::ShellExecute(hwnd, "open", pszURL, NULL, NULL, SW_SHOWNORMAL) <= 32 )
 	{
 		AfxMessageBox("The website couldn't be opened.");
 	}
@@ -942,12 +942,21 @@ bool CHammer::InitSessionGameConfig(const char *szGame)
 		{
 			// No -game on the command line, try using VPROJECT.
 			const char *pszGameDir = getenv("vproject");
-			if ( pszGameDir )
+			if ( pszGameDir && pszGameDir[0] != '\0' )
 			{
 				pConfig = Options.configs.FindConfigForGame(pszGameDir);
 				if (!pConfig)
 				{
-					Msg(mwError, "Invalid game \"%s\" found in VPROJECT environment variable, ignoring.", pszGameDir);
+					// Foreign VPROJECT (e.g. Steam Source SDK Base) is harmless when
+					// standalone GameConfig.txt provides our configured game.
+					if ( Options.configs.GetGameConfigCount() == 0 )
+					{
+						Msg(mwError, "Invalid game \"%s\" found in VPROJECT environment variable, ignoring.", pszGameDir);
+					}
+					else
+					{
+						Msg(mwStatus, "Ignoring external VPROJECT \"%s\"; using GameConfig.txt.", pszGameDir);
+					}
 				}
 			}
 		}

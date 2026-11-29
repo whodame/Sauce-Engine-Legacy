@@ -812,7 +812,11 @@ void CollisionBSPData_LoadBrushSides( CCollisionBSPData *pBSPData, CUtlVector<un
 
 				// BUGBUG: Why is vbsp writing out -1 as the texinfo id?  (TEXINFO_NODE ?)
 				pSide->surfaceIndex = (t < 0) ? SURFACE_INDEX_INVALID : map_texinfo[t];
-				pSide->bBevel = pInputSide->bevel ? true : false;
+				// In BSP v21 (CS:GO), dbrushside_t::bevel (2-byte short in BSP v20) was split into
+				// two 1-byte fields: { byte bevel; byte thin; }. Reading all 16 bits falsely treats
+				// real faces of thin brushes (bevel==0, thin==1 -> 0x0100) as bevel planes, breaking
+				// clipbrush debug visualization and zero-extent raytraces (soundscapes/DSP/bullets).
+				pSide->bBevel = ( ( pInputSide->bevel & 0xFF ) != 0 );
 				outBrushSide++;
 			}
 		}

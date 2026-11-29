@@ -30,6 +30,7 @@ string_t MakeButtonSound( int sound );				// get string of button sound number
 #define SF_BUTTON_LOCKED				2048	// Whether the button is initially locked.
 #define	SF_BUTTON_SPARK_IF_OFF			4096	// button sparks in OFF state
 #define	SF_BUTTON_JIGGLE_ON_USE_LOCKED	8192	// whether to jiggle if someone uses us when we're locked
+#define	SF_BUTTON_NONSOLID				16384	// GMod/HL2 non-solid button (still useable via crosshair ray)
 
 BEGIN_DATADESC( CBaseButton )
 
@@ -387,6 +388,10 @@ void CBaseButton::Spawn( )
 	SetMoveType( MOVETYPE_PUSH );
 	SetSolid( SOLID_BSP );
 	SetModel( STRING( GetModelName() ) );
+	if ( HasSpawnFlags( SF_BUTTON_NONSOLID ) )
+	{
+		AddSolidFlags( FSOLID_NOT_SOLID );
+	}
 	
 	if (m_flSpeed == 0)
 	{
@@ -897,6 +902,13 @@ void CRotButton::Spawn( void )
 	m_fRotating = TRUE;
 
 	SetUse(&CRotButton::ButtonUse);
+
+#ifdef MAPBASE
+	if (HasSpawnFlags(SF_BUTTON_LOCKED))
+	{
+		m_bLocked = true;
+	}
+#endif
 
 	//
 	// If touching activates the button, set its touch function.

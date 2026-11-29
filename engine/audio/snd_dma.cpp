@@ -7144,15 +7144,15 @@ static void S_Say( const CCommand &args )
 // see scripts/soundmixers.txt for data format
 //------------------------------------------------------------------------------
 
-#define CMXRGROUPMAX		64					// up to n mixgroups
-#define CMXRGROUPRULESMAX	(CMXRGROUPMAX + 16)	// max number of group rules
-#define	CMXRSOUNDMIXERSMAX	32					// up to n sound mixers per project
+#define CMXRGROUPMAX		128					// up to n mixgroups
+#define CMXRGROUPRULESMAX	(CMXRGROUPMAX + 32)	// max number of group rules
+#define	CMXRSOUNDMIXERSMAX	64					// up to n sound mixers per project
 
 // mix groups - these equivalent to submixes on an audio mixer
 
 // list of rules for determining sound membership in mix groups.
 // All conditions which are not null are ANDed together 
-#define CMXRCLASSMAX	16
+#define CMXRCLASSMAX	32
 #define CMXRNAMEMAX		32
 
 struct classlistelem_t
@@ -7977,6 +7977,13 @@ void MXR_AssignGroupIds( void )
 
 		if (mixgroupid == -1)
 		{
+			if ( cmixgroupid >= CMXRGROUPMAX )
+			{
+				Warning( "MXR_AssignGroupIds: exceeded CMXRGROUPMAX (%d) unique mixgroups for '%s'\n", CMXRGROUPMAX, g_grouprules[i].szmixgroup );
+				g_grouprules[i].mixgroupid = -1;
+				continue;
+			}
+
 			// groupname is not yet assigned, provide a unique mixgroupid.
 
 			g_grouprules[i].mixgroupid = cmixgroupid;
@@ -8183,7 +8190,13 @@ bool MXR_LoadAllSoundMixers( void )
 		
 		if (g_cgrouprules >= CMXRGROUPRULESMAX)
 		{
-			// UNDONE: error! too many rules
+			Warning( "MXR_LoadAllSoundMixers: exceeded CMXRGROUPRULESMAX (%d) rules in soundmixers.txt\n", CMXRGROUPRULESMAX );
+			while ( 1 )
+			{
+				pstart = COM_Parse( pstart );
+				if ( strlen( com_token ) <= 0 || com_token[0] == CHAR_RIGHT_PAREN )
+					break;
+			}
 			break;
 		}
 	}
@@ -8242,9 +8255,11 @@ bool MXR_LoadAllSoundMixers( void )
 			value = atof( com_token );
 
 			// store value for mixgroupid
-			Assert(mixgroupid <= CMXRGROUPMAX);
-
-			pmixer->mapMixgroupidToValue[mixgroupid] = value;
+			Assert(mixgroupid >= 0 && mixgroupid < CMXRGROUPMAX);
+			if ( mixgroupid >= 0 && mixgroupid < CMXRGROUPMAX )
+			{
+				pmixer->mapMixgroupidToValue[mixgroupid] = value;
+			}
 		}
 
 		g_csoundmixers++;

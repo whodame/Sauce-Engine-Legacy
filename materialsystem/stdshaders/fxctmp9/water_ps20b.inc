@@ -149,6 +149,69 @@ public:
 #endif
 	}
 private:
+	int m_nFLOWMAP;
+#ifdef _DEBUG
+	bool m_bFLOWMAP;
+#endif
+public:
+	void SetFLOWMAP( int i )
+	{
+		Assert( i >= 0 && i <= 1 );
+		m_nFLOWMAP = i;
+#ifdef _DEBUG
+		m_bFLOWMAP = true;
+#endif
+	}
+	void SetFLOWMAP( bool i )
+	{
+		m_nFLOWMAP = i ? 1 : 0;
+#ifdef _DEBUG
+		m_bFLOWMAP = true;
+#endif
+	}
+private:
+	int m_nLIGHTMAPWATERFOG;
+#ifdef _DEBUG
+	bool m_bLIGHTMAPWATERFOG;
+#endif
+public:
+	void SetLIGHTMAPWATERFOG( int i )
+	{
+		Assert( i >= 0 && i <= 1 );
+		m_nLIGHTMAPWATERFOG = i;
+#ifdef _DEBUG
+		m_bLIGHTMAPWATERFOG = true;
+#endif
+	}
+	void SetLIGHTMAPWATERFOG( bool i )
+	{
+		m_nLIGHTMAPWATERFOG = i ? 1 : 0;
+#ifdef _DEBUG
+		m_bLIGHTMAPWATERFOG = true;
+#endif
+	}
+private:
+	int m_nFLOW_DEBUG;
+#ifdef _DEBUG
+	bool m_bFLOW_DEBUG;
+#endif
+public:
+	void SetFLOW_DEBUG( int i )
+	{
+		Assert( i >= 0 && i <= 1 );
+		m_nFLOW_DEBUG = i;
+#ifdef _DEBUG
+		m_bFLOW_DEBUG = true;
+#endif
+	}
+	void SetFLOW_DEBUG( bool i )
+	{
+		m_nFLOW_DEBUG = i ? 1 : 0;
+#ifdef _DEBUG
+		m_bFLOW_DEBUG = true;
+#endif
+	}
+private:
 	int m_nNORMAL_DECODE_MODE;
 #ifdef _DEBUG
 	bool m_bNORMAL_DECODE_MODE;
@@ -175,7 +238,7 @@ public:
 #ifdef _DEBUG
 		m_bCONVERT_TO_SRGB = true;
 #endif // _DEBUG
-		m_nCONVERT_TO_SRGB =  g_pHardwareConfig->NeedsShaderSRGBConversion();
+		m_nCONVERT_TO_SRGB = g_pHardwareConfig->NeedsShaderSRGBConversion();
 #ifdef _DEBUG
 		m_bBASETEXTURE = false;
 #endif // _DEBUG
@@ -201,22 +264,32 @@ public:
 #endif // _DEBUG
 		m_nBLURRY_REFRACT = 0;
 #ifdef _DEBUG
+		m_bFLOWMAP = false;
+#endif // _DEBUG
+		m_nFLOWMAP = 0;
+#ifdef _DEBUG
+		m_bLIGHTMAPWATERFOG = false;
+#endif // _DEBUG
+		m_nLIGHTMAPWATERFOG = 0;
+#ifdef _DEBUG
+		m_bFLOW_DEBUG = false;
+#endif // _DEBUG
+		m_nFLOW_DEBUG = 0;
+#ifdef _DEBUG
 		m_bNORMAL_DECODE_MODE = false;
 #endif // _DEBUG
 		m_nNORMAL_DECODE_MODE = 0;
 	}
 	int GetIndex()
 	{
-		// Asserts to make sure that we aren't using any skipped combinations.
-		// Asserts to make sure that we are setting all of the combination vars.
 #ifdef _DEBUG
-		bool bAllStaticVarsDefined = m_bCONVERT_TO_SRGB && m_bBASETEXTURE && m_bMULTITEXTURE && m_bREFLECT && m_bREFRACT && m_bABOVEWATER && m_bBLURRY_REFRACT && m_bNORMAL_DECODE_MODE;
+		bool bAllStaticVarsDefined = m_bCONVERT_TO_SRGB && m_bBASETEXTURE && m_bMULTITEXTURE && m_bREFLECT && m_bREFRACT && m_bABOVEWATER && m_bBLURRY_REFRACT && m_bFLOWMAP && m_bLIGHTMAPWATERFOG && m_bFLOW_DEBUG && m_bNORMAL_DECODE_MODE;
 		Assert( bAllStaticVarsDefined );
 #endif // _DEBUG
-		return ( 4 * m_nCONVERT_TO_SRGB ) + ( 8 * m_nBASETEXTURE ) + ( 16 * m_nMULTITEXTURE ) + ( 32 * m_nREFLECT ) + ( 64 * m_nREFRACT ) + ( 128 * m_nABOVEWATER ) + ( 256 * m_nBLURRY_REFRACT ) + ( 512 * m_nNORMAL_DECODE_MODE ) + 0;
+		return ( 4 * m_nCONVERT_TO_SRGB ) + ( 8 * m_nBASETEXTURE ) + ( 16 * m_nMULTITEXTURE ) + ( 32 * m_nREFLECT ) + ( 64 * m_nREFRACT ) + ( 128 * m_nABOVEWATER ) + ( 256 * m_nBLURRY_REFRACT ) + ( 512 * m_nFLOWMAP ) + ( 1024 * m_nLIGHTMAPWATERFOG ) + ( 2048 * m_nFLOW_DEBUG ) + ( 4096 * m_nNORMAL_DECODE_MODE ) + 0;
 	}
 };
-#define shaderStaticTest_water_ps20b psh_forgot_to_set_static_BASETEXTURE + psh_forgot_to_set_static_MULTITEXTURE + psh_forgot_to_set_static_REFLECT + psh_forgot_to_set_static_REFRACT + psh_forgot_to_set_static_ABOVEWATER + psh_forgot_to_set_static_BLURRY_REFRACT + psh_forgot_to_set_static_NORMAL_DECODE_MODE + 0
+#define shaderStaticTest_water_ps20b psh_forgot_to_set_static_BASETEXTURE + psh_forgot_to_set_static_MULTITEXTURE + psh_forgot_to_set_static_REFLECT + psh_forgot_to_set_static_REFRACT + psh_forgot_to_set_static_ABOVEWATER + psh_forgot_to_set_static_BLURRY_REFRACT + psh_forgot_to_set_static_FLOWMAP + psh_forgot_to_set_static_LIGHTMAPWATERFOG + psh_forgot_to_set_static_FLOW_DEBUG + psh_forgot_to_set_static_NORMAL_DECODE_MODE + 0
 class water_ps20b_Dynamic_Index
 {
 private:
@@ -227,7 +300,7 @@ private:
 public:
 	void SetPIXELFOGTYPE( int i )
 	{
-		Assert( i >= 0 && i <= 1 );
+		Assert( i >= 0 && i <= 2 );
 		m_nPIXELFOGTYPE = i;
 #ifdef _DEBUG
 		m_bPIXELFOGTYPE = true;
@@ -275,13 +348,12 @@ public:
 	}
 	int GetIndex()
 	{
-		// Asserts to make sure that we aren't using any skipped combinations.
-		// Asserts to make sure that we are setting all of the combination vars.
 #ifdef _DEBUG
 		bool bAllDynamicVarsDefined = m_bPIXELFOGTYPE && m_bWRITE_DEPTH_TO_DESTALPHA;
 		Assert( bAllDynamicVarsDefined );
 #endif // _DEBUG
-		return ( 1 * m_nPIXELFOGTYPE ) + ( 2 * m_nWRITE_DEPTH_TO_DESTALPHA ) + 0;
+		int nFog = ( m_nPIXELFOGTYPE == 2 ) ? 0 : m_nPIXELFOGTYPE;
+		return ( 1 * nFog ) + ( 2 * m_nWRITE_DEPTH_TO_DESTALPHA ) + 0;
 	}
 };
 #define shaderDynamicTest_water_ps20b psh_forgot_to_set_dynamic_PIXELFOGTYPE + psh_forgot_to_set_dynamic_WRITE_DEPTH_TO_DESTALPHA + 0

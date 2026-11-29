@@ -49,11 +49,11 @@ void CMaterialProxyFactory::DeleteProxy( IMaterialProxy *pProxy )
 
 
 //-----------------------------------------------------------------------------
-// Look up proxy
+// Look up proxy (with case-insensitive fallback for common cross-game VMT proxies)
 //-----------------------------------------------------------------------------
 IMaterialProxy *CMaterialProxyFactory::LookupProxy( const char *proxyName, CreateInterfaceFn factory )
 {
-	if( !factory )
+	if( !factory || !proxyName )
 		return NULL;
 
 	// allocate exactly enough memory for the versioned name on the stack.
@@ -63,7 +63,32 @@ IMaterialProxy *CMaterialProxyFactory::LookupProxy( const char *proxyName, Creat
 	proxyVersionedName = ( char * )_alloca( buflen );
 	Q_strncpy( proxyVersionedName, proxyName, buflen );
 	Q_strncat( proxyVersionedName, IMATERIAL_PROXY_INTERFACE_VERSION, buflen, COPY_ALL_CHARACTERS );
-	return ( IMaterialProxy * )factory( proxyVersionedName, NULL );
+	IMaterialProxy *pProxy = ( IMaterialProxy * )factory( proxyVersionedName, NULL );
+	if ( pProxy )
+		return pProxy;
+
+	// Cross-game VMT compatibility (HL2/CS:GO/L4D2/Mapbase VMTs often lowercase proxy names like "texturescroll")
+	static const char *s_CanonicalProxies[] = {
+		"TextureScroll", "TextureTransform", "AnimatedTexture", "AnimatedEntityTexture", "AnimatedOffsetTexture",
+		"ConVar", "Sine", "LinearRamp", "Equals", "Add", "Subtract", "Multiply", "Divide", "Clamp", "Abs", "Frac",
+		"Int", "LessOrEqual", "UniformNoise", "GaussianNoise", "EntityRandom", "EntitySpeed", "EntityOrigin",
+		"PlayerColor", "PlayerProximity", "PlayerSpeed", "PlayerPosition", "PlayerView", "WorldDims",
+		"CurrentTime", "WaterLOD", "MatrixRotate", "Empty", "Dummy", "Engine_Post", "Alpha", "ToggleTexture",
+		"MaterialModify", "MaterialModifyAnimated", "HeliBlade", "LampBeam", "LampHalo", "BurnLevel",
+	};
+	for ( int i = 0; i < ARRAYSIZE( s_CanonicalProxies ); ++i )
+	{
+		if ( Q_stricmp( proxyName, s_CanonicalProxies[i] ) == 0 && Q_strcmp( proxyName, s_CanonicalProxies[i] ) != 0 )
+		{
+			char szBuf[128];
+			Q_snprintf( szBuf, sizeof( szBuf ), "%s%s", s_CanonicalProxies[i], IMATERIAL_PROXY_INTERFACE_VERSION );
+			pProxy = ( IMaterialProxy * )factory( szBuf, NULL );
+			if ( pProxy )
+				return pProxy;
+		}
+	}
+
+	return NULL;
 }
 
 

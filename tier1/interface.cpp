@@ -440,7 +440,12 @@ CSysModule *Sys_LoadModule( const char *pModuleName, Sys_Flags flags /* = SYS_NO
 			Warning("Can't find module - %s\n", pModuleName);
 		}
 #else
-		Q_snprintf( szAbsoluteModuleName, sizeof(szAbsoluteModuleName), "%s/bin/%s", szCwd, pModuleName );
+		const char *pRelModule = pModuleName;
+		if ( ( pRelModule[0] == '.' ) && ( pRelModule[1] == '/' || pRelModule[1] == '\\' ) )
+			pRelModule += 2;
+		if ( !Q_strnicmp( pRelModule, "bin/", 4 ) || !Q_strnicmp( pRelModule, "bin\\", 4 ) )
+			pRelModule += 4;
+		Q_snprintf( szAbsoluteModuleName, sizeof(szAbsoluteModuleName), "%s/bin/%s", szCwd, pRelModule );
 		Msg("LoadLibrary: pModule: %s, path: %s\n", pModuleName, szAbsoluteModuleName);
 
 		if( !hDLL )

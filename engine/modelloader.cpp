@@ -100,6 +100,7 @@ extern	ConVar		r_rootlod;
 
 bool g_bLoadedMapHasBakedPropLighting = false;
 bool g_bBakedPropLightingNoSeparateHDR = false;  // Some maps only have HDR lighting on props, contained in the file for non-hdr light data
+bool g_bLoadedMapHasTexelPropLighting = false;
 
 double g_flAccumulatedModelLoadTime;
 double g_flAccumulatedModelLoadTimeStudio;
@@ -1001,6 +1002,7 @@ void Map_CheckFeatureFlags()
 {
 	g_bLoadedMapHasBakedPropLighting = false;
 	g_bBakedPropLightingNoSeparateHDR = false;
+	g_bLoadedMapHasTexelPropLighting = false;
 
 	if ( CMapLoadHelper::LumpSize( LUMP_MAP_FLAGS ) > 0 )
 	{
@@ -1014,6 +1016,37 @@ void Map_CheckFeatureFlags()
 			( flags_lump.m_LevelFlags & LVLFLAGS_BAKED_STATIC_PROP_LIGHTING_HDR ) != 0;
 		g_bBakedPropLightingNoSeparateHDR = 
 			( flags_lump.m_LevelFlags & LVLFLAGS_BAKED_STATIC_PROP_LIGHTING_HDR ) == 0;
+	}
+
+	// CS:GO / newer BSPs may omit legacy LUMP_MAP_FLAGS bits even when sp_hdr_*.vhv / sp_*.vhv exist in the BSP pakfile.
+	if ( !g_bLoadedMapHasBakedPropLighting && g_pFileSystem )
+	{
+		if ( g_pFileSystem->FileExists( "sp_hdr_0.vhv", "GAME" ) )
+		{
+			g_bLoadedMapHasBakedPropLighting = true;
+			g_bBakedPropLightingNoSeparateHDR = false;
+		}
+		else if ( g_pFileSystem->FileExists( "sp_0.vhv", "GAME" ) )
+		{
+			g_bLoadedMapHasBakedPropLighting = true;
+			g_bBakedPropLightingNoSeparateHDR = true;
+		}
+	}
+
+	// Probe once per map whether per-texel .ppl static prop lighting exists,
+	// avoiding thousands of futile async file opens on maps that only have .vhv files.
+	if ( g_bLoadedMapHasBakedPropLighting && g_pFileSystem )
+	{
+		FileFindHandle_t findHandle = FILESYSTEM_INVALID_FIND_HANDLE;
+		const char *pFound = g_pFileSystem->FindFirstEx( "texelslighting_*.ppl", "GAME", &findHandle );
+		if ( pFound && pFound[0] )
+		{
+			g_bLoadedMapHasTexelPropLighting = true;
+		}
+		if ( findHandle != FILESYSTEM_INVALID_FIND_HANDLE )
+		{
+			g_pFileSystem->FindClose( findHandle );
+		}
 	}
 }
 
@@ -3381,6 +3414,7 @@ void CModelLoader::Init( void )
 	m_bMapRenderInfoLoaded = false;
 	m_bMapHasHDRLighting = false;
 	g_bLoadedMapHasBakedPropLighting = false;
+	g_bLoadedMapHasTexelPropLighting = false;
 	
 	// Make sure we have physcollision and physprop interfaces
 	CollisionBSPData_LinkPhysics();
@@ -4852,6 +4886,7 @@ void CModelLoader::Sprite_LoadModel( model_t *mod )
 		if ( nSize )
 		{
 			pSprite = ( byte * )new byte[ nSize ];
+			memset( pSprite, 0, nSize );
 		}
 	}
 #endif

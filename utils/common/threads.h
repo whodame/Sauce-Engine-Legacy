@@ -16,9 +16,16 @@
 #pragma once
 
 
+#ifdef MAPBASE
+// Arrays that are indexed by thread should always be MAX_TOOL_THREADS+1
+// large so THREADINDEX_MAIN can be used from the main thread.
+// Native x64 Sauce Engine supports up to 64 threads (WaitForMultipleObjects MAXIMUM_WAIT_OBJECTS = 64).
+#define MAX_TOOL_THREADS	64
+#else
 // Arrays that are indexed by thread should always be MAX_TOOL_THREADS+1
 // large so THREADINDEX_MAIN can be used from the main thread.
 #define MAX_TOOL_THREADS	16
+#endif
 #define THREADINDEX_MAIN	(MAX_TOOL_THREADS)
 
 

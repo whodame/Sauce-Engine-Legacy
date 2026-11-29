@@ -15,8 +15,6 @@
 
 #define FULL_FRAME_TEXTURE "_rt_FullFrameFB"
 
-#ifdef GLOWS_ENABLE
-
 ConVar glow_outline_effect_enable( "glow_outline_effect_enable", "1", FCVAR_ARCHIVE, "Enable entity outline glow effects." );
 ConVar glow_outline_effect_width( "glow_outline_width", "10.0f", FCVAR_CHEAT, "Width of glow outline effect in screen space." );
 
@@ -59,6 +57,9 @@ struct ShaderStencilState_t
 
 void CGlowObjectManager::RenderGlowEffects( const CViewSetup *pSetup, int nSplitScreenSlot )
 {
+	if ( m_GlowObjectDefinitions.Count() == 0 )
+		return;
+
 	if ( g_pMaterialSystemHardwareConfig->SupportsPixelShaders_2_0() )
 	{
 		if ( glow_outline_effect_enable.GetBool() )
@@ -327,5 +328,3 @@ void CGlowObjectManager::GlowObjectDefinition_t::DrawModel()
 		}
 	}
 }
-
-#endif // GLOWS_ENABLE

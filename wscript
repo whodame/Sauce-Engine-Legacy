@@ -68,10 +68,11 @@ projects={
 		'launcher',
 		'launcher_main',
 		'materialsystem',
-#		'materialsystem/shaderapiempty',
+		'materialsystem/shaderapiempty',
 		'materialsystem/shaderapidx9',
 		'materialsystem/shaderlib',
 		'materialsystem/stdshaders',
+		'materialsystem/lux_shaders',
 		'mathlib',
 		'particles',
 		'scenefilecache',
@@ -91,6 +92,7 @@ projects={
 		'video',
 		'vphysics',
 		'vpklib',
+		'vscript',
 		'vstdlib',
 		'vtf',
 		'utils/jpeglib',
@@ -148,6 +150,7 @@ projects={
 		'vgui2/vgui_controls',
 		'vphysics',
 		'vpklib',
+		'vscript',
 		'vstdlib',
 		'vtf',
 		'utils/jpeglib',
@@ -555,7 +558,21 @@ def configure(conf):
 		projects['game'] += ['togl']
 
 	if conf.env.DEST_OS == 'win32':
-		projects['game'] += ['utils/bzip2']
+		projects['game'] += [
+			'utils/bzip2',
+			'fgdlib',
+			'raytrace',
+			'utils/lzma',
+			'utils/vmpi',
+			'utils/vbsp',
+			'utils/vvis',
+			'utils/vvis_launcher',
+			'utils/vrad',
+			'utils/vrad_launcher',
+			'hammer',
+			'hammer_launcher',
+			'utils/FileSystemOpenDialog',
+		]
 		projects['dedicated'] += ['utils/bzip2']
 	if conf.options.OPUS or conf.env.DEST_OS == 'android':
 		projects['game'] += ['engine/voice_codecs/opus']
@@ -684,6 +701,7 @@ def configure(conf):
 			'/I'+os.path.abspath('.')+'/thirdparty/SDL',
 			'/GF',
 			'/Gy',
+			'/Gw',
 			'/fp:fast',
 			'/Zc:forScope',
 			'/Zc:wchar_t',
@@ -704,8 +722,11 @@ def configure(conf):
 				'/LARGEADDRESSAWARE'
 			]
 		else:
+			linkflags = [f for f in linkflags if f.upper() not in ('/DEBUG', '/INCREMENTAL')]
 			linkflags += [
-				'/INCREMENTAL',
+				'/INCREMENTAL:NO',
+				'/OPT:REF',
+				'/OPT:ICF',
 				'/NODEFAULTLIB:libc',
 				'/NODEFAULTLIB:libcd',
 				'/NODEFAULTLIB:libcmtd',
@@ -788,7 +809,21 @@ def build(bld):
 		])
 
 	if bld.env.DEST_OS == 'win32':
-		projects['game'] += ['utils/bzip2']
+		projects['game'] += [
+			'utils/bzip2',
+			'fgdlib',
+			'raytrace',
+			'utils/lzma',
+			'utils/vmpi',
+			'utils/vbsp',
+			'utils/vvis',
+			'utils/vvis_launcher',
+			'utils/vrad',
+			'utils/vrad_launcher',
+			'hammer',
+			'hammer_launcher',
+			'utils/FileSystemOpenDialog',
+		]
 		projects['dedicated'] += ['utils/bzip2']
 
 	if bld.env.OPUS or bld.env.DEST_OS == 'android':

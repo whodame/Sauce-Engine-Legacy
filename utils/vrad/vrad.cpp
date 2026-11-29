@@ -2451,11 +2451,13 @@ int ParseCommandLine( int argc, char **argv, bool *onlydetail )
 			if ( ++i < argc )
 			{
 				numthreads = atoi (argv[i]);
+#ifndef MAPBASE
 				if ( numthreads <= 0 )
 				{
 					Warning("Error: expected positive value after '-threads'\n" );
 					return -1;
 				}
+#endif
 			}
 			else
 			{
@@ -2491,6 +2493,15 @@ int ParseCommandLine( int argc, char **argv, bool *onlydetail )
 		{
 			do_fast = true;
 		}
+#ifdef MAPBASE
+		else if (!Q_stricmp(argv[i], "-ultrafast"))
+		{
+			do_fast = true;
+			g_bFastAmbient = true;
+			do_extra = false;
+			numbounce = 1;
+		}
+#endif
 		else if (!Q_stricmp(argv[i],"-noskyboxrecurse"))
 		{
 			g_bNoSkyRecurse = true;
@@ -2511,6 +2522,26 @@ int ParseCommandLine( int argc, char **argv, bool *onlydetail )
 				return -1;
 			}
 		}
+#ifdef MAPBASE
+		else if (!Q_stricmp(argv[i], "-extrapasses"))
+		{
+			if ( ++i < argc )
+			{
+				int extrapassesParam = atoi( argv[i] );
+				if ( extrapassesParam < 0 )
+				{
+					Warning("Error: expected non-negative value after '-extrapasses'\n");
+					return -1;
+				}
+				extrapasses = extrapassesParam;
+			}
+			else
+			{
+				Warning("Error: expected a value after '-extrapasses'\n");
+				return -1;
+			}
+		}
+#endif
 		else if (!Q_stricmp(argv[i],"-centersamples"))
 		{
 			do_centersamples = true;

@@ -23,6 +23,10 @@
 #include "hintsystem.h"
 #include "SoundEmitterSystem/isoundemittersystembase.h"
 #include "c_env_fog_controller.h"
+#ifdef MAPBASE // From Alien Swarm SDK
+#include "c_postprocesscontroller.h"
+#include "c_colorcorrection.h"
+#endif
 #include "igameevents.h"
 #include "GameEventListener.h"
 
@@ -37,6 +41,8 @@ class C_BaseViewModel;
 class C_FuncLadder;
 class CFlashlightEffect;
 class C_EconWearable;
+class C_PostProcessController;
+class C_ColorCorrection;
 
 extern int g_nKillCamMode;
 extern int g_nKillCamTarget1;
@@ -202,6 +208,11 @@ public:
 	void						SetMaxSpeed( float flMaxSpeed ) { m_flMaxspeed = flMaxSpeed; }
 	float						MaxSpeed() const		{ return m_flMaxspeed; }
 
+#ifdef MAPBASE
+	// See c_baseplayer.cpp
+	virtual ShadowType_t		ShadowCastType();
+	virtual bool				ShouldReceiveProjectedTextures( int flags );
+#else
 	// Should this object cast shadows?
 	virtual ShadowType_t		ShadowCastType() { return SHADOWS_NONE; }
 
@@ -209,6 +220,7 @@ public:
 	{
 		return false;
 	}
+#endif
 
 
 	bool						IsLocalPlayer( void ) const;
@@ -281,6 +293,15 @@ public:
 	virtual void				Simulate();
 
 	virtual bool				ShouldInterpolate();
+
+#ifdef MAPBASE
+	bool						InPerspectiveView() const;	// In a view that renders directly from the player's perspective (and may, for example, render the playermodel)
+	bool						DrawingPlayerModelExternally() const;
+	bool						DrawingLegs() const;
+
+	virtual CStudioHdr			*OnNewModel( void );
+	virtual void				BuildTransformations( CStudioHdr *pStudioHdr, Vector *pos, Quaternion q[], const matrix3x4_t &cameraTransform, int boneMask, CBoneBitList &boneComputed );
+#endif
 
 	virtual bool				ShouldDraw();
 	virtual int					DrawModel( int flags );
@@ -379,6 +400,9 @@ public:
 	void					UpdateFogController( void );
 	void					UpdateFogBlend( void );
 
+	C_PostProcessController	*GetActivePostProcessController() const;
+	C_ColorCorrection		*GetActiveColorCorrection() const;
+
 	float					GetFOVTime( void ){ return m_flFOVTime; }
 
 	virtual void			OnAchievementAchieved( int iAchievement ) {}
@@ -443,6 +467,24 @@ public:
 	float			m_flConstraintWidth;
 	float			m_flConstraintSpeedFactor;
 
+#ifdef MAPBASE
+	// Transmitted from the server for internal player spawnflags.
+	// See baseplayer_shared.h for more details.
+	int				m_spawnflags;
+
+	inline bool		HasSpawnFlags( int flags ) { return (m_spawnflags & flags) != 0; }
+	inline void		RemoveSpawnFlags( int flags ) { m_spawnflags &= ~flags; }
+	inline void		AddSpawnFlags( int flags ) { m_spawnflags |= flags; }
+
+	// Draws the player's model below the camera, visible when the player looks down.
+	bool			m_bDrawPlayerLegs;
+
+	// Allows the player's model to draw on non-main views, like monitors or mirrors.
+	bool			m_bDrawPlayerModelExternally;
+
+	bool			m_bInTriggerFall;
+#endif
+
 protected:
 
 	void				CalcPlayerView( Vector& eyeOrigin, QAngle& eyeAngles, float& fov );
@@ -470,6 +512,10 @@ protected:
 	surfacedata_t* GetGroundSurface();
 
 	virtual void	FireGameEvent( IGameEvent *event );
+
+#ifdef MAPBASE
+	inline CUtlMap<int, float>		&GetFirstPersonArmScales() { return m_FirstPersonModelData.m_FirstPersonBoneScales[FirstPersonModelData_t::BoneScales_Arms]; }
+#endif
 
 protected:
 	// Did we just enter a vehicle this frame?
@@ -524,6 +570,41 @@ private:
 	EHANDLE			m_pCurrentVguiScreen;
 
 	bool			m_bFiredWeapon;
+
+#ifdef MAPBASE
+	struct FirstPersonModelData_t
+	{
+		void Reset()
+		{
+			m_flFirstPersonNeckPivotUp = m_flFirstPersonNeckPivotFwd = FLT_MAX;
+			m_flFirstPersonNeckPivotDuckUp = m_flFirstPersonNeckPivotDuckFwd = FLT_MAX;
+
+			for (int i = 0; i < BoneScales_Max; i++)
+			{
+				m_FirstPersonBoneScales[i].RemoveAll();
+				m_FirstPersonBoneScales[i].SetLessFunc( DefLessFunc( int ) );
+			}
+		}
+
+		void ParseModelData( C_BasePlayer *pPlayer, KeyValues *pkvPlayerModelData );
+
+		enum
+		{
+			BoneScales_Spine,
+			BoneScales_Arms,
+
+			BoneScales_Max
+		};
+
+		// Values to scale bones by when drawing playermodel in first person
+		CUtlMap<int, float> m_FirstPersonBoneScales[BoneScales_Max];
+
+		float			m_flFirstPersonNeckPivotUp, m_flFirstPersonNeckPivotFwd = FLT_MAX;
+		float			m_flFirstPersonNeckPivotDuckUp, m_flFirstPersonNeckPivotDuckFwd = FLT_MAX;
+	};
+
+	FirstPersonModelData_t	m_FirstPersonModelData;
+#endif
 
 
 	// Player flashlight dynamic light pointers
@@ -627,6 +708,9 @@ private:
 	};
 	// One for left and one for right side of step
 	StepSoundCache_t		m_StepSoundCache[ 2 ];
+
+	CNetworkHandle( C_PostProcessController, m_hPostProcessCtrl );
+	CNetworkHandle( C_ColorCorrection, m_hColorCorrectionCtrl );
 
 public:
 

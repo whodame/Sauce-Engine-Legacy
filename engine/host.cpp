@@ -722,9 +722,13 @@ bool Host_IsSinglePlayerGame( void )
 	{
 		return !sv.IsMultiplayer();
 	}
-	else
+	else if ( cl.IsConnected() )
 	{
 		return cl.m_nMaxClients == 1;
+	}
+	else
+	{
+		return sv.GetMaxClients() <= 1;
 	}
 }
 
@@ -4966,7 +4970,7 @@ void Host_Shutdown(void)
 #ifndef SWDS
 	TRACESHUTDOWN( Key_Shutdown() );
 #if !defined _X360 && !defined ANDROID
-	TRACESHUTDOWN( ShutdownMixerControls() );
+	ShutdownMixerControls();
 #endif
 #endif
 

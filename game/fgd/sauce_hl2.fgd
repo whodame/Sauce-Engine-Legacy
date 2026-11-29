@@ -1,0 +1,690 @@
+//=============================================================================
+// Sauce Engine (x64) + Mapbase v8.0 Half-Life 2 Game Data (FGD)
+// Native 64-bit Hammer / VBSP / VVIS / VRAD definition file
+//=============================================================================
+
+@mapsize(-16384, 16384)
+
+//-----------------------------------------------------------------------------
+// Core Base Classes
+//-----------------------------------------------------------------------------
+@BaseClass = Targetname
+[
+	targetname(target_source) : "Name" : : "The name that other entities refer to this entity by."
+	vscripts(scriptlist) : "Entity Scripts" : : "Space-separated list of Squirrel (.nut) scripts to execute in this entity's scope."
+	thinkfunction(string) : "Script Think Function" : : "Name of a function in this entity's VScript scope to call on think."
+
+	// Core + Mapbase v8.0 universal inputs
+	input Kill(void) : "Removes this entity from the world."
+	input KillHierarchy(void) : "Removes this entity and all its children from the world."
+	input AddOutput(string) : "Adds an entity I/O connection to this entity."
+	input FireUser1(void) : "Causes this entity's OnUser1 output to be fired."
+	input FireUser2(void) : "Causes this entity's OnUser2 output to be fired."
+	input FireUser3(void) : "Causes this entity's OnUser3 output to be fired."
+	input FireUser4(void) : "Causes this entity's OnUser4 output to be fired."
+	input PassUser1(string) : "Mapbase: Fires OutUser1 passing the input parameter."
+	input PassUser2(string) : "Mapbase: Fires OutUser2 passing the input parameter."
+	input PassUser3(string) : "Mapbase: Fires OutUser3 passing the input parameter."
+	input PassUser4(string) : "Mapbase: Fires OutUser4 passing the input parameter."
+	input FireRandomUser(void) : "Mapbase: Fires a random OnUser1-4 output."
+	input PassRandomUser(string) : "Mapbase: Fires a random OutUser1-4 output with parameter."
+	input SetEntityName(string) : "Mapbase: Changes this entity's targetname."
+	input SetOwnerEntity(target_destination) : "Mapbase: Sets this entity's owner entity."
+	input SetHealth(integer) : "Mapbase: Sets entity health."
+	input AddHealth(integer) : "Mapbase: Adds to entity health."
+	input RemoveHealth(integer) : "Mapbase: Subtracts from entity health."
+	input RunScriptFile(script) : "Execute a Squirrel VScript file in this entity's scope."
+	input RunScriptCode(string) : "Execute Squirrel VScript code in this entity's scope."
+	input CallScriptFunction(string) : "Call a function in this entity's VScript scope."
+
+	// Core + Mapbase v8.0 universal outputs
+	output OnUser1(void) : "Fired in response to FireUser1 input."
+	output OnUser2(void) : "Fired in response to FireUser2 input."
+	output OnUser3(void) : "Fired in response to FireUser3 input."
+	output OnUser4(void) : "Fired in response to FireUser4 input."
+	output OutUser1(string) : "Mapbase: Fired in response to PassUser1 input."
+	output OutUser2(string) : "Mapbase: Fired in response to PassUser2 input."
+	output OutUser3(string) : "Fired in response to PassUser3 input."
+	output OutUser4(string) : "Mapbase: Fired in response to PassUser4 input."
+]
+
+@BaseClass = Parentname
+[
+	parentname(target_destination) : "Parent" : : "The name of this entity's parent in the movement hierarchy."
+	input SetParent(string) : "Changes the entity's parent in the movement hierarchy."
+	input ClearParent(void) : "Removes this entity from the movement hierarchy."
+]
+
+@BaseClass = Origin
+[
+	origin(origin) : "Origin (X Y Z)"
+]
+
+@BaseClass = Angles
+[
+	angles(angle) : "Pitch Yaw Roll (Y Z X)" : "0 0 0" : "This entity's orientation in the world."
+]
+
+@BaseClass = EnableDisable
+[
+	StartDisabled(choices) : "Start Disabled" : 0 =
+	[
+		0 : "No"
+		1 : "Yes"
+	]
+	input Enable(void) : "Enable this entity."
+	input Disable(void) : "Disable this entity."
+]
+
+@BaseClass = RenderFields
+[
+	rendermode(choices) : "Render Mode" : 0 =
+	[
+		0 : "Normal"
+		1 : "Color"
+		2 : "Texture"
+		3 : "Glow"
+		4 : "Solid"
+		5 : "Additive"
+		7 : "Additive Fractional Frame"
+		9 : "World Space Glow"
+		10 : "Don't Render"
+	]
+	renderamt(integer) : "FX Amount (0 - 255)" : 255
+	rendercolor(color255) : "FX Color (R G B)" : "255 255 255"
+	disablereceiveshadows(choices) : "Disable Receiving Shadows" : 0 =
+	[
+		0 : "No"
+		1 : "Yes"
+	]
+	disableshadows(choices) : "Disable Shadows" : 0 =
+	[
+		0 : "No"
+		1 : "Yes"
+	]
+	input Alpha(integer) : "Set entity alpha (0 - 255)."
+	input Color(color255) : "Set entity render color (R G B)."
+]
+
+@BaseClass = ResponseContext
+[
+	ResponseContext(string) : "Response Contexts" : "" : "Pre-defined response system contexts (key:value pairs, supports Mapbase NEW_RESPONSE_SYSTEM operators)."
+	input AddContext(string) : "Adds a context to this entity (supports Mapbase NEW_RESPONSE_SYSTEM operators)."
+	input RemoveContext(string) : "Removes a context from this entity."
+	input ClearContext(void) : "Removes all contexts from this entity."
+]
+
+@BaseClass base(Targetname, Angles, ResponseContext) = BaseNPC
+[
+	squadname(string) : "Squad Name" : ""
+	hintgroup(string) : "Hint Group" : ""
+	relationship(string) : "Relationship" : ""
+	additionalequipment(string) : "Weapons" : "0"
+	spawnflags(Flags) =
+	[
+		1 : "Wait Till Seen" : 0
+		2 : "Gag (No IDLE sounds until angry)" : 0
+		4 : "Fall to ground" : 1
+		16 : "Efficient" : 0
+		128 : "Wait For Script" : 0
+		256 : "Long Visibility/Shoot" : 0
+		512 : "Fade Corpse" : 0
+		1024 : "Think outside PVS" : 0
+		2048 : "Template NPC" : 0
+		4096 : "Do Alternate collision for this NPC" : 0
+		8192 : "Don't drop weapons" : 0
+		16384 : "Ignore player push" : 0
+	]
+	input SetRelationship(string) : "Changes this entity's relationship with another entity or class."
+	input SetHealth(integer) : "Sets this NPC's health."
+	input StartPatrolling(void) : "Patrol whenever I'm idle or alert."
+	input StopPatrolling(void) : "Stop patrolling when I'm idle or alert."
+	output OnDeath(void) : "Fired when this NPC is killed."
+	output OnDamaged(void) : "Fired when this NPC takes damage."
+	output OnFoundPlayer(string) : "Fired when this NPC establishes line of sight to the player."
+]
+
+//-----------------------------------------------------------------------------
+// World & Compiler Entities
+//-----------------------------------------------------------------------------
+@SolidClass = worldspawn : "World entity"
+[
+	message(string) : "Map Description / Title"
+	skyname(string) : "SkyBox Texture Name" : "sky_day01_01"
+	chaptertitle(string) : "Chapter Title Message" : ""
+	startdark(choices) : "Level Fade In" : 0 = [ 0 : "No" 1 : "Yes" ]
+	detailvbsp(string) : "Detail .vbsp file" : "detail.vbsp"
+	detailmaterial(string) : "Detail material file" : "detail/detailsprites"
+	coldworld(choices) : "World is cold" : 0 = [ 0 : "No" 1 : "Yes" ]
+	maxpropscreenwidth(float) : "Start Fade Pixels" : -1
+	minpropscreenwidth(float) : "End Fade Pixels" : 0
+]
+
+@SolidClass = func_detail : "Detail brushes (ignored by VVIS)" []
+@SolidClass = func_areaportal : "Area portal"
+[
+	targetname(target_source) : "Name"
+	target(target_destination) : "Name of Linked Door"
+	StartOpen(choices) : "Initial State" : 1 = [ 0 : "Closed" 1 : "Open" ]
+	input Open(void) : "Open the portal."
+	input Close(void) : "Close the portal."
+	input Toggle(void) : "Toggle the portal."
+]
+@SolidClass = func_occluder : "Occluder brush"
+[
+	targetname(target_source) : "Name"
+	StartActive(choices) : "Initial State" : 1 = [ 0 : "Inactive" 1 : "Active" ]
+	input Activate(void) : "Activate occluder."
+	input Deactivate(void) : "Deactivate occluder."
+]
+@SolidClass base(Targetname) = parallax_obb : "Mapbase: Oriented Bounding Box volume for Parallax-Corrected Cubemaps (VBSP PARALLAX_CORRECTED_CUBEMAPS)."
+[
+]
+
+@PointClass base(Targetname, Angles) iconsprite("editor/ficool2/func_instance.vmt") = func_instance : "VMF Instance (supports Mapbase AI node, brush side, and vecline remapping)."
+[
+	file(instance_file) : "VMF Filename" : ""
+	fixup_style(choices) : "Entity Name Fix Up" : 0 =
+	[
+		0 : "Prefix (Default)"
+		1 : "Postfix"
+		2 : "None"
+	]
+	remap_vecline(choices) : "Mapbase: Remap VecLine Keyvalues" : 0 =
+	[
+		0 : "No"
+		1 : "Yes"
+	]
+	replace01(instance_parm) : "Replace 01"
+	replace02(instance_parm) : "Replace 02"
+	replace03(instance_parm) : "Replace 03"
+	replace04(instance_parm) : "Replace 04"
+]
+
+//-----------------------------------------------------------------------------
+// Player, Lighting & Environment
+//-----------------------------------------------------------------------------
+@PointClass base(Angles) studio("models/editor/playerstart.mdl") = info_player_start : "Player spawn point" []
+@PointClass base(Targetname, Angles) = info_target : "Generic target point" []
+@PointClass base(Targetname, Angles) = info_lighting : "Static prop lighting origin" []
+
+@PointClass base(Targetname) iconsprite("editor/light.vmt") light() = light : "Omnidirectional point light"
+[
+	_light(color255) : "Brightness" : "255 255 255 200"
+	_lightHDR(color255) : "BrightnessHDR" : "-1 -1 -1 1"
+	_lightscaleHDR(float) : "BrightnessScaleHDR" : "1"
+	style(choices) : "Appearance" : 0 = [ 0 : "Normal" 10 : "Fluorescent flicker" ]
+	_constant_attn(string) : "Constant" : "0"
+	_linear_attn(string) : "Linear" : "0"
+	_quadratic_attn(string) : "Quadratic" : "1"
+	_fifty_percent_distance(string) : "50 percent falloff distance" : "0"
+	_zero_percent_distance(string) : "0 percent falloff distance" : "0"
+	input TurnOn(void) : "Turn light on."
+	input TurnOff(void) : "Turn light off."
+	input Toggle(void) : "Toggle light."
+]
+
+@PointClass base(Targetname, Angles) lightcone() = light_spot : "Spotlight"
+[
+	_light(color255) : "Brightness" : "255 255 255 200"
+	_lightHDR(color255) : "BrightnessHDR" : "-1 -1 -1 1"
+	_lightscaleHDR(float) : "BrightnessScaleHDR" : "1"
+	_inner_cone(integer) : "Inner (bright) angle" : 30
+	_cone(integer) : "Outer (fading) angle" : 45
+	_exponent(integer) : "Focus" : 1
+	pitch(integer) : "Pitch" : -90
+	input TurnOn(void) : "Turn spotlight on."
+	input TurnOff(void) : "Turn spotlight off."
+]
+
+@PointClass base(Angles) iconsprite("editor/light_env.vmt") = light_environment : "Directional sunlight & sky ambient"
+[
+	pitch(integer) : "Pitch" : -45
+	_light(color255) : "Brightness" : "255 255 255 200"
+	_ambient(color255) : "Ambient" : "255 255 255 20"
+	_lightHDR(color255) : "BrightnessHDR" : "-1 -1 -1 1"
+	_lightscaleHDR(float) : "BrightnessScaleHDR" : "1"
+	_ambientHDR(color255) : "AmbientHDR" : "-1 -1 -1 1"
+	_AmbientScaleHDR(float) : "AmbientScaleHDR" : "1"
+	SunSpreadAngle(float) : "SunSpreadAngle" : 0
+]
+
+@PointClass iconsprite("editor/env_cubemap.vmt") = env_cubemap : "Cubemap sample point (supports Mapbase Parallax-Corrected Cubemaps)"
+[
+	cubemapsize(choices) : "Cubemap Size" : 0 =
+	[
+		0 : "Default"
+		1 : "1x1"
+		2 : "2x2"
+		3 : "4x4"
+		4 : "8x8"
+		5 : "16x16"
+		6 : "32x32"
+		7 : "64x64"
+		8 : "128x128"
+		9 : "256x256"
+	]
+	sides(sidelist) : "Brush faces"
+	parallaxobb(target_destination) : "Mapbase: Parallax OBB Volume" : "" : "Targetname of a parallax_obb brush entity for parallax-corrected reflections."
+]
+
+@PointClass base(Targetname, Angles, EnableDisable) = env_global_light : "Mapbase: Orthographic projected sun / global shadow light"
+[
+	lightcolor(color255) : "Color" : "255 255 255 255"
+	brightnessscale(float) : "Brightness Scale" : "1.0"
+	enableshadows(choices) : "Enable Shadows" : 1 = [ 0 : "No" 1 : "Yes" ]
+	orthosize(float) : "Ortho Size" : "1000"
+	nearz(float) : "NearZ" : "4.0"
+	farz(float) : "FarZ" : "4096.0"
+	northoffset(float) : "North Offset" : "200"
+	eastoffset(float) : "East Offset" : "0"
+	distance(float) : "Distance" : "1500"
+	fov(float) : "FOV" : "5"
+	texturename(string) : "Texture Name" : "effects/flashlight001"
+	input TurnOn(void) : "Turn global light on."
+	input TurnOff(void) : "Turn global light off."
+	input SetLightColor(color255) : "Set light color."
+	input SetAngles(string) : "Set light angles."
+]
+
+@PointClass base(Targetname, Parentname, Angles) = env_projectedtexture : "Projected dynamic light / shadow texture (Mapbase enhanced)"
+[
+	target(target_destination) : "Target"
+	lightfov(float) : "FOV" : "90.0"
+	nearz(float) : "NearZ" : "4.0"
+	farz(float) : "FarZ" : "750.0"
+	enableshadows(choices) : "Enable Shadows" : 1 = [ 0 : "No" 1 : "Yes" ]
+	lightonlytarget(choices) : "Light Only Target" : 0 = [ 0 : "No" 1 : "Yes" ]
+	lightworld(choices) : "Light World" : 1 = [ 0 : "No" 1 : "Yes" ]
+	lightcolor(color255) : "Light Color" : "255 255 255 255"
+	brightnessscale(float) : "Brightness Scale" : "1.0"
+	texturename(string) : "Texture Name" : "effects/flashlight001"
+	textureframe(integer) : "Texture Frame" : 0
+	spawnflags(Flags) =
+	[
+		1 : "Enabled" : 1
+		2 : "Always Update (moving light)" : 0
+	]
+	input TurnOn(void) : "Turn on."
+	input TurnOff(void) : "Turn off."
+	input AlwaysUpdateOn(void) : "Enable per-frame update."
+	input AlwaysUpdateOff(void) : "Disable per-frame update."
+	input FOV(float) : "Set FOV."
+	input LightColor(color255) : "Set light color."
+	input SpotlightTexture(string) : "Set spotlight texture."
+]
+
+@PointClass base(Targetname) = env_dof_controller : "Mapbase: GPU Depth of Field controller (compiled DepthOfField shader)"
+[
+	enabled(choices) : "Enabled" : 1 = [ 0 : "No" 1 : "Yes" ]
+	near_blur(float) : "Near Blur Depth" : "50"
+	near_focus(float) : "Near Focus Depth" : "100"
+	far_focus(float) : "Far Focus Depth" : "250"
+	far_blur(float) : "Far Blur Depth" : "1000"
+	near_radius(float) : "Near Blur Radius" : "0"
+	far_radius(float) : "Far Blur Radius" : "5"
+	input SetNearBlurDepth(float) : "Set near blur depth."
+	input SetNearFocusDepth(float) : "Set near focus depth."
+	input SetFarFocusDepth(float) : "Set far focus depth."
+	input SetFarBlurDepth(float) : "Set far blur depth."
+	input SetNearBlurRadius(float) : "Set near blur radius."
+	input SetFarBlurRadius(float) : "Set far blur radius."
+]
+
+@PointClass base(Targetname) = postprocess_controller : "Mapbase: Post-process controller (local contrast, vignette, grain, depth blur)"
+[
+	fadetime(float) : "Fade-in time" : "2.0"
+	localcontraststrength(float) : "Local contrast strength" : "0"
+	localcontrastedgestrength(float) : "Local contrast edge strength" : "0"
+	vignettestart(float) : "Vignette start" : "0.8"
+	vignetteend(float) : "Vignette end" : "1.1"
+	vignetteblurstrength(float) : "Vignette blur strength" : "0"
+	fadetoblackstrength(float) : "Fade to black strength" : "0"
+	depthblurfocaldistance(float) : "Depth-blur focal plane distance" : "0"
+	depthblurstrength(float) : "Depth-blur effect strength" : "0"
+	screenblurstrength(float) : "Screen-blur strength" : "0"
+	filmgrainstrength(float) : "Film grain strength" : "0"
+	spawnflags(Flags) = [ 1 : "Master" : 0 ]
+	input TurnOn(void) : "Turn on."
+	input TurnOff(void) : "Turn off."
+	input SetFadeTime(float) : "Set fade duration."
+	input SetLocalContrastStrength(float) : "Set local contrast strength."
+	input SetVignetteStart(float) : "Set vignette start."
+	input SetVignetteEnd(float) : "Set vignette end."
+	input SetFilmGrainStrength(float) : "Set film grain strength."
+]
+
+@PointClass base(Targetname) = env_tonemap_controller : "HDR Tonemap controller"
+[
+	input SetTonemapScale(float) : "Sets tonemap scale."
+	input BlendTonemapScale(string) : "Blends tonemap scale over time."
+	input SetAutoExposureMin(float) : "Sets min auto-exposure."
+	input SetAutoExposureMax(float) : "Sets max auto-exposure."
+	input SetBloomScale(float) : "Sets bloom scale."
+	input SetBloomExponent(float) : "Mapbase: Sets bloom exponent."
+	input SetBloomSaturation(float) : "Mapbase: Sets bloom saturation."
+]
+
+@PointClass base(Targetname) = env_fog_controller : "Fog controller"
+[
+	fogenable(choices) : "Fog Enable" : 0 = [ 0 : "No" 1 : "Yes" ]
+	fogcolor(color255) : "Primary Fog Color" : "255 255 255"
+	fogstart(float) : "Fog Start" : "500.0"
+	fogend(float) : "Fog End" : "2000.0"
+	fogmaxdensity(float) : "Fog Max Density" : "1"
+	farz(float) : "Far Z Clip Plane" : "-1"
+	spawnflags(Flags) = [ 1 : "Master" : 0 ]
+	input TurnOn(void) : "Turn fog on."
+	input TurnOff(void) : "Turn fog off."
+]
+
+@SolidClass base(Targetname, EnableDisable) = fog_volume : "Mapbase: Trigger volume applying fog, postprocess, and color correction controllers"
+[
+	FogName(target_destination) : "Fog Name"
+	PostProcessName(target_destination) : "Postprocess Name"
+	ColorCorrectionName(target_destination) : "ColorCorrection Name"
+]
+
+@PointClass base(Targetname, EnableDisable) = color_correction : "Color correction controller (Mapbase enhanced)"
+[
+	minfalloff(float) : "Lookup Falloff Start Distance" : "-1"
+	maxfalloff(float) : "Lookup Falloff End Distance" : "-1"
+	maxweight(float) : "Maximum Weight" : "1.0"
+	filename(string) : "Lookup Table Filename" : ""
+	fadeInDuration(float) : "Lookup Fade in Duration" : "0.0"
+	fadeOutDuration(float) : "Lookup Fade out Duration" : "0.0"
+	exclusive(choices) : "Exclusive" : 0 = [ 0 : "No" 1 : "Yes" ]
+]
+
+@SolidClass base(Targetname, EnableDisable) = color_correction_volume : "Mapbase: Volume-based color correction"
+[
+	maxweight(float) : "Maximum Weight" : "1.0"
+	filename(string) : "Lookup Table Filename" : ""
+	fadeDuration(float) : "Lookup Fade Duration" : "10.0"
+]
+
+@PointClass base(Targetname) = shadow_control : "Dynamic shadow direction & color controller (Mapbase worldlight RTT shadows supported)"
+[
+	angles(angle) : "Pitch Yaw Roll" : "80 30 0"
+	color(color255) : "Shadow Color" : "128 128 128"
+	distance(float) : "Maximum Distance" : "75"
+	disableallshadows(choices) : "All Shadows Disabled" : 0 = [ 0 : "No" 1 : "Yes" ]
+	enableshadowsfromlocallights(choices) : "Mapbase: Enable Shadows From Local Worldlights" : 0 = [ 0 : "No" 1 : "Yes" ]
+	input SetAngles(string) : "Set shadow direction."
+	input color(color255) : "Set shadow color."
+	input SetDistance(float) : "Set max shadow distance."
+	input SetShadowsDisabled(integer) : "Disable/enable shadows."
+	input SetShadowsFromLocalLightsEnabled(integer) : "Mapbase: Toggle shadows from local worldlights."
+]
+
+@PointClass base(Targetname) = skybox_swapper : "Mapbase: Swaps the 2D skybox texture dynamically at runtime"
+[
+	SkyboxName(string) : "Skybox Name" : "sky_day01_01"
+	input Trigger(void) : "Swaps to the configured skybox."
+]
+
+//-----------------------------------------------------------------------------
+// Mapbase v8.0 Gameplay, Instructor, Movie, Camera & Logic Entities
+//-----------------------------------------------------------------------------
+@PointClass base(Targetname) = env_instructor_hint : "Mapbase: Game Instructor HUD hint"
+[
+	hint_target(target_destination) : "Target Entity" : ""
+	hint_static(choices) : "Positioning" : 0 = [ 0 : "Follow target entity" 1 : "Display on HUD" ]
+	hint_timeout(integer) : "Timeout (seconds)" : 0
+	hint_caption(string) : "Caption" : ""
+	hint_activator_caption(string) : "Activator Caption" : ""
+	hint_color(color255) : "Caption Color" : "255 255 255"
+	hint_icon_onscreen(string) : "Onscreen Icon" : "icon_tip"
+	hint_icon_offscreen(string) : "Offscreen Icon" : "icon_tip"
+	hint_binding(string) : "Bound Command" : ""
+	hint_range(float) : "Display Range" : "0"
+	input ShowHint(string) : "Shows the hint."
+	input EndHint(void) : "Stops showing the hint."
+]
+
+@PointClass base(Targetname, Parentname, Angles) = vgui_movie_display : "Mapbase: In-world Bink/WebM movie screen"
+[
+	displaytext(string) : "Display Text" : ""
+	moviefilename(string) : "Movie Filename" : ""
+	groupname(string) : "Group Name" : ""
+	looping(choices) : "Looping" : 0 = [ 0 : "No" 1 : "Yes" ]
+	width(integer) : "Panel Width" : 256
+	height(integer) : "Panel Height" : 128
+	input Enable(void) : "Show and play movie."
+	input Disable(void) : "Stop and hide movie."
+	input SetMovie(string) : "Change movie filename."
+	input SetUseCustomUVs(bool) : "Toggle custom UV coordinates."
+]
+
+@PointClass base(Targetname) = logic_playmovie : "Mapbase: Fullscreen movie playback trigger"
+[
+	MovieFilename(string) : "Movie Filename" : ""
+	allowskip(choices) : "Allow User Skip" : 0 = [ 0 : "No" 1 : "Yes" ]
+	loopvideo(choices) : "Loop Video" : 0 = [ 0 : "No" 1 : "Yes" ]
+	input PlayMovie(void) : "Start playing the movie."
+	input FadeAllMovies(void) : "Fade out all playing movies."
+	output OnPlaybackFinished(void) : "Fired when movie playback finishes."
+]
+
+@PointClass base(Targetname, Parentname, Angles) = point_camera : "Render-to-texture security camera (Mapbase custom RT & sky mode)"
+[
+	FOV(float) : "FOV" : "90"
+	UseScreenAspectRatio(choices) : "Screen Aspect Ratio" : 0 = [ 0 : "No" 1 : "Yes" ]
+	fogEnable(choices) : "Fog Enable" : 0 = [ 0 : "No" 1 : "Yes" ]
+	fogColor(color255) : "Fog Color" : "0 0 0"
+	fogStart(float) : "Fog Start" : "2048"
+	fogEnd(float) : "Fog End" : "4096"
+	fogMaxDensity(float) : "Fog Max Density" : "1"
+	SkyMode(choices) : "Mapbase: Skybox Mode" : 2 = [ 0 : "None" 1 : "3D Skybox" 2 : "2D Skybox" 3 : "Both" ]
+	RenderTarget(string) : "Mapbase: Render Target Name" : "_rt_Camera"
+	spawnflags(Flags) = [ 1 : "Start Off" : 0 ]
+	input ChangeFOV(string) : "Change camera FOV."
+	input SetOnAndTurnOthersOff(void) : "Turn this camera on and all others off."
+	input SetOn(void) : "Turn this camera on."
+	input SetOff(void) : "Turn this camera off."
+]
+
+@PointClass base(point_camera) = point_camera_ortho : "Mapbase: Orthographic render-to-texture camera"
+[
+	Ortho(choices) : "Orthographic Projection" : 1 = [ 0 : "No" 1 : "Yes" ]
+	OrthoLeft(float) : "Ortho Left" : "-256"
+	OrthoTop(float) : "Ortho Top" : "256"
+	OrthoRight(float) : "Ortho Right" : "256"
+	OrthoBottom(float) : "Ortho Bottom" : "-256"
+	input SetOrtho(integer) : "Toggle orthographic mode."
+	input ScaleOrtho(string) : "Scale orthographic bounds over time."
+]
+
+@PointClass base(Targetname) = point_entity_finder : "Mapbase: Finds an entity matching filter/method and passes it to outputs"
+[
+	filtername(target_destination) : "Filter Name" : ""
+	referencename(target_destination) : "Reference Entity" : ""
+	method(choices) : "Search Method" : 0 =
+	[
+		0 : "Nearest"
+		1 : "Farthest"
+		2 : "Random"
+	]
+	input FindEntity(void) : "Run search and fire OnFoundEntity."
+	output OnFoundEntity(void) : "Fired with the found entity as !caller."
+]
+
+@PointClass base(Targetname) = logic_random_outputs : "Mapbase: Fires weighted random outputs"
+[
+	OnTriggerChance0(float) : "Case 01 Chance (0-1)" : "0"
+	OnTriggerChance1(float) : "Case 02 Chance (0-1)" : "0"
+	OnTriggerChance2(float) : "Case 03 Chance (0-1)" : "0"
+	OnTriggerChance3(float) : "Case 04 Chance (0-1)" : "0"
+	input Trigger(void) : "Evaluate probabilities and fire matching outputs."
+	output OnTrigger0(void) : "Case 01 output."
+	output OnTrigger1(void) : "Case 02 output."
+	output OnTrigger2(void) : "Case 03 output."
+	output OnTrigger3(void) : "Case 04 output."
+]
+
+@PointClass base(Targetname) = mapbase_manifest : "Mapbase: Loads a map manifest file (soundscripts, localization, surfaceprops, vscript, protagonists)"
+[
+	target(string) : "Manifest File Path" : ""
+	spawnflags(Flags) = [ 1 : "Load on Spawn" : 1 ]
+	input Activate(void) : "Load the manifest file."
+]
+
+//-----------------------------------------------------------------------------
+// Standard Logic, Props, Brushes, Triggers & HL2 NPCs
+//-----------------------------------------------------------------------------
+@PointClass base(Targetname) = logic_auto : "Fires outputs on map spawn"
+[
+	spawnflags(Flags) = [ 1 : "Remove on fire" : 1 ]
+	output OnMapSpawn(void) : "Fired when the map is loaded."
+	output OnNewGame(void) : "Fired when starting a new game."
+]
+
+@PointClass base(Targetname, EnableDisable) = logic_relay : "Relay logic entity"
+[
+	spawnflags(Flags) = [ 1 : "Only trigger once" : 0 2 : "Allow fast retrigger" : 0 ]
+	input Trigger(void) : "Trigger relay."
+	input CancelPending(void) : "Cancel pending outputs."
+	output OnTrigger(void) : "Fired when triggered."
+]
+
+@PointClass base(Targetname) = logic_case : "Switch/random case logic entity"
+[
+	Case01(string) : "Case 01"
+	Case02(string) : "Case 02"
+	Case03(string) : "Case 03"
+	Case04(string) : "Case 04"
+	input InValue(string) : "Compare against cases."
+	input PickRandom(void) : "Pick a random case."
+	input PickRandomShuffle(void) : "Pick a random case without immediate repeats."
+	output OnCase01(void) : "Case 01 matched."
+	output OnCase02(void) : "Case 02 matched."
+	output OnCase03(void) : "Case 03 matched."
+	output OnCase04(void) : "Case 04 matched."
+]
+
+@PointClass base(Targetname, EnableDisable) = logic_timer : "Timer entity"
+[
+	RefireTime(float) : "Refire Interval" : "1.0"
+	input FireTimer(void) : "Fire immediately."
+	input ResetTimer(void) : "Reset timer."
+	output OnTimer(void) : "Fired when timer expires."
+]
+
+@PointClass base(Targetname) = point_template : "Spawns template entities"
+[
+	Template01(target_destination) : "Template 1"
+	Template02(target_destination) : "Template 2"
+	Template03(target_destination) : "Template 3"
+	Template04(target_destination) : "Template 4"
+	spawnflags(Flags) = [ 1 : "Don't remove template entities" : 0 2 : "Preserve entity names" : 0 ]
+	input ForceSpawn(void) : "Spawn template entities."
+	output OnEntitySpawned(void) : "Fired when template spawns."
+]
+
+@PointClass base(Angles) studioprop() = prop_static : "Static world prop (VBSP/VRAD)"
+[
+	model(studio) : "World Model"
+	skin(integer) : "Skin" : 0
+	solid(choices) : "Collisions" : 6 = [ 0 : "Not Solid" 2 : "Use Bounding Box" 6 : "Use VPhysics" ]
+	fademindist(float) : "Start Fade Dist" : -1
+	fademaxdist(float) : "End Fade Dist" : 0
+	fadescale(float) : "Fade Scale" : 1
+	disableshadows(choices) : "Disable Shadows" : 0 = [ 0 : "No" 1 : "Yes" ]
+	disablevertexlighting(choices) : "Disable Vertex Lighting" : 0 = [ 0 : "No" 1 : "Yes" ]
+	disableselfshadowing(choices) : "Disable Self-Shadowing" : 0 = [ 0 : "No" 1 : "Yes" ]
+	ignorenormals(choices) : "Ignore surface normal for computing vertex lighting" : 0 = [ 0 : "No" 1 : "Yes" ]
+	lightingorigin(target_destination) : "Lighting Origin"
+	generatelightmaps(choices) : "Generate (and use) lightmaps for this static prop" : 0 = [ 0 : "No" 1 : "Yes" ]
+	lightmapresolutionx(integer) : "Lightmap Resolution X" : 32
+	lightmapresolutiony(integer) : "Lightmap Resolution Y" : 32
+]
+
+@PointClass base(Targetname, Parentname, Angles, RenderFields) studioprop() = prop_dynamic : "Dynamic animated prop"
+[
+	model(studio) : "World Model"
+	skin(integer) : "Skin" : 0
+	solid(choices) : "Collisions" : 6 = [ 0 : "Not Solid" 2 : "Use Bounding Box" 6 : "Use VPhysics" ]
+	DefaultAnim(string) : "Default Animation" : ""
+	input SetAnimation(string) : "Force animation."
+	input Skin(integer) : "Change skin."
+]
+
+@PointClass base(Targetname, Parentname, Angles, RenderFields) studioprop() = prop_physics : "Simulated physics prop"
+[
+	model(studio) : "World Model"
+	skin(integer) : "Skin" : 0
+	massScale(float) : "Mass Scale" : "0"
+	input Wake(void) : "Wake up physics object."
+	input Sleep(void) : "Put physics object to sleep."
+	input EnableMotion(void) : "Enable physics motion."
+	input DisableMotion(void) : "Disable physics motion."
+]
+
+@PointClass base(prop_physics) = prop_flare : "Mapbase: Throwable/pickable flare prop"
+[
+	FlareLifetime(float) : "Flare Lifetime" : "30.0"
+	input StartFlare(void) : "Ignite flare."
+	input StopFlare(void) : "Extinguish flare."
+	input AddFlareLifetime(float) : "Add lifetime to flare."
+	output OnRestored(void) : "Fired when flare is restored."
+]
+
+@SolidClass base(Targetname, Parentname, RenderFields) = func_brush : "Dynamic brush entity"
+[
+	Solidity(choices) : "Solidity" : 0 = [ 0 : "Toggle" 1 : "Never Solid" 2 : "Always Solid" ]
+	StartDisabled(choices) : "Start Disabled" : 0 = [ 0 : "No" 1 : "Yes" ]
+	input Enable(void) : "Enable brush."
+	input Disable(void) : "Disable brush."
+	input Toggle(void) : "Toggle brush."
+]
+
+@SolidClass base(Targetname, Parentname, EnableDisable) = trigger_once : "One-shot trigger volume"
+[
+	filtername(target_destination) : "Filter Name"
+	spawnflags(Flags) = [ 1 : "Clients" : 1 2 : "NPCs" : 0 8 : "Physics Objects" : 0 64 : "Everything" : 0 ]
+	output OnStartTouch(void) : "Fired when an entity starts touching."
+	output OnTrigger(void) : "Fired when triggered."
+]
+
+@SolidClass base(Targetname, Parentname, EnableDisable) = trigger_multiple : "Repeatable trigger volume"
+[
+	wait(float) : "Delay Before Reset" : "1"
+	filtername(target_destination) : "Filter Name"
+	spawnflags(Flags) = [ 1 : "Clients" : 1 2 : "NPCs" : 0 8 : "Physics Objects" : 0 64 : "Everything" : 0 ]
+	output OnStartTouch(void) : "Fired when an entity starts touching."
+	output OnEndTouch(void) : "Fired when an entity stops touching."
+	output OnTrigger(void) : "Fired when triggered."
+]
+
+// AI Nodes (supports Mapbase instance nodeid remapping in fgdlib/vbsp)
+@PointClass = info_node : "Ground AI navigation node"
+[
+	nodeid(integer) readonly : "Node ID"
+]
+@PointClass = info_node_air : "Air AI navigation node"
+[
+	nodeid(integer) readonly : "Node ID"
+]
+@PointClass base(Angles) = info_node_hint : "AI hint node"
+[
+	nodeid(integer) readonly : "Node ID"
+	hinttype(integer) : "Hint Type" : 0
+	Group(string) : "Hint Group" : ""
+]
+
+// HL2 NPCs
+@NPCClass base(BaseNPC) studio("models/humans/group01/male_07.mdl") = npc_citizen : "Citizen (Mapbase enhanced)" []
+@NPCClass base(BaseNPC) studio("models/combine_soldier.mdl") = npc_combine_s : "Combine Soldier (Mapbase enhanced)" []
+@NPCClass base(BaseNPC) studio("models/police.mdl") = npc_metropolice : "Metropolice (Mapbase enhanced)" []
+@NPCClass base(BaseNPC) studio("models/zombie/classic.mdl") = npc_zombie : "Zombie (Mapbase enhanced)" []
+@NPCClass base(BaseNPC) studio("models/antlion.mdl") = npc_antlion : "Antlion" []
+@NPCClass base(BaseNPC) studio("models/vortigaunt.mdl") = npc_vortigaunt : "Vortigaunt (Mapbase enhanced)" []
+@NPCClass base(BaseNPC) studio("models/combine_strider.mdl") = npc_strider : "Combine Strider" []
+@NPCClass base(BaseNPC) studio("models/barnacle.mdl") = npc_barnacle : "Barnacle (Mapbase LetGo input)"
+[
+	input LetGo(void) : "Mapbase: Immediately release whatever the barnacle is lifting."
+	output OnGrab(void) : "Mapbase: Fired when grabbing prey."
+	output OnRelease(void) : "Mapbase: Fired when releasing prey."
+]
+@NPCClass base(BaseNPC) studio("models/alyx.mdl") = npc_alyx : "Alyx Vance" []
+@NPCClass base(BaseNPC) studio("models/barney.mdl") = npc_barney : "Barney Calhoun" []

@@ -56,6 +56,26 @@ BEGIN_VS_SHADER( Water_DX90,
 		SHADER_PARAM( SCROLL1, SHADER_PARAM_TYPE_COLOR, "", "" )
 		SHADER_PARAM( SCROLL2, SHADER_PARAM_TYPE_COLOR, "", "" )
 		SHADER_PARAM( BLURREFRACT, SHADER_PARAM_TYPE_BOOL, "0", "Cause the refraction to be blurry on ps2b hardware" )
+		SHADER_PARAM( FLOWMAP, SHADER_PARAM_TYPE_TEXTURE, "", "flowmap" )
+		SHADER_PARAM( FLOWMAPFRAME, SHADER_PARAM_TYPE_INTEGER, "0", "frame number for $flowmap" )
+		SHADER_PARAM( FLOWMAPSCROLLRATE, SHADER_PARAM_TYPE_VEC2, "[0 0]", "2D rate to scroll $flowmap" )
+		SHADER_PARAM( FLOW_NOISE_TEXTURE, SHADER_PARAM_TYPE_TEXTURE, "", "flow noise texture" )
+		SHADER_PARAM( FLOW_WORLDUVSCALE, SHADER_PARAM_TYPE_FLOAT, "1.0", "" )
+		SHADER_PARAM( FLOW_NORMALUVSCALE, SHADER_PARAM_TYPE_FLOAT, "1.0", "" )
+		SHADER_PARAM( FLOW_BUMPSTRENGTH, SHADER_PARAM_TYPE_FLOAT, "1.0", "" )
+		SHADER_PARAM( FLOW_TIMESCALE, SHADER_PARAM_TYPE_FLOAT, "1.0", "" )
+		SHADER_PARAM( FLOW_TIMEINTERVALINSECONDS, SHADER_PARAM_TYPE_FLOAT, "0.4", "" )
+		SHADER_PARAM( FLOW_UVSCROLLDISTANCE, SHADER_PARAM_TYPE_FLOAT, "0.2", "" )
+		SHADER_PARAM( FLOW_NOISE_SCALE, SHADER_PARAM_TYPE_FLOAT, "0.0002", "" )
+		SHADER_PARAM( FLOW_DEBUG, SHADER_PARAM_TYPE_INTEGER, "0", "" )
+		SHADER_PARAM( LIGHTMAPWATERFOG, SHADER_PARAM_TYPE_BOOL, "0", "Use lightmap for water fog" )
+		SHADER_PARAM( REFRACT, SHADER_PARAM_TYPE_BOOL, "1", "" )
+		SHADER_PARAM( FOGENABLE, SHADER_PARAM_TYPE_BOOL, "1", "" )
+		SHADER_PARAM( REFLECTONLYMARKEDENTITIES, SHADER_PARAM_TYPE_BOOL, "0", "" )
+		SHADER_PARAM( REFLECT2DSKYBOX, SHADER_PARAM_TYPE_BOOL, "0", "" )
+		SHADER_PARAM( REFLECT3DSKYBOX, SHADER_PARAM_TYPE_BOOL, "0", "" )
+		SHADER_PARAM( REFLECTSKYBOXONLY, SHADER_PARAM_TYPE_BOOL, "0", "" )
+		SHADER_PARAM( COLOR_FLOW_UVSCALE, SHADER_PARAM_TYPE_FLOAT, "1.0", "" )
 	END_SHADER_PARAMS
 
 	SHADER_INIT_PARAMS()
@@ -99,6 +119,50 @@ BEGIN_VS_SHADER( Water_DX90,
 		{
 			params[REFLECTBLENDFACTOR]->SetFloatValue( 1.0f );
 		}
+		if ( !params[FLOW_WORLDUVSCALE]->IsDefined() )
+		{
+			params[FLOW_WORLDUVSCALE]->SetFloatValue( 1.0f );
+		}
+		if ( !params[FLOW_NORMALUVSCALE]->IsDefined() )
+		{
+			params[FLOW_NORMALUVSCALE]->SetFloatValue( 1.0f );
+		}
+		if ( !params[FLOW_BUMPSTRENGTH]->IsDefined() )
+		{
+			params[FLOW_BUMPSTRENGTH]->SetFloatValue( 1.0f );
+		}
+		if ( !params[FLOW_TIMESCALE]->IsDefined() )
+		{
+			params[FLOW_TIMESCALE]->SetFloatValue( 1.0f );
+		}
+		if ( !params[FLOW_TIMEINTERVALINSECONDS]->IsDefined() )
+		{
+			params[FLOW_TIMEINTERVALINSECONDS]->SetFloatValue( 0.4f );
+		}
+		if ( !params[FLOW_UVSCROLLDISTANCE]->IsDefined() )
+		{
+			params[FLOW_UVSCROLLDISTANCE]->SetFloatValue( 0.2f );
+		}
+		if ( !params[FLOW_NOISE_SCALE]->IsDefined() )
+		{
+			params[FLOW_NOISE_SCALE]->SetFloatValue( 0.0002f );
+		}
+		if ( !params[FLOW_DEBUG]->IsDefined() )
+		{
+			params[FLOW_DEBUG]->SetIntValue( 0 );
+		}
+		if ( !params[LIGHTMAPWATERFOG]->IsDefined() )
+		{
+			params[LIGHTMAPWATERFOG]->SetIntValue( 0 );
+		}
+		if ( !params[FLOWMAPSCROLLRATE]->IsDefined() )
+		{
+			params[FLOWMAPSCROLLRATE]->SetVecValue( 0.0f, 0.0f );
+		}
+		if ( !params[REFRACT]->IsDefined() )
+		{
+			params[REFRACT]->SetIntValue( 1 );
+		}
 
 		// By default, we're force expensive on dx9.  NO WE DON'T!!!!
 		if( !params[FORCEEXPENSIVE]->IsDefined() )
@@ -121,7 +185,7 @@ BEGIN_VS_SHADER( Water_DX90,
 		}
 
 		SET_FLAGS2( MATERIAL_VAR2_LIGHTING_LIGHTMAP );
-		if( g_pConfig->UseBumpmapping() && params[NORMALMAP]->IsDefined() )
+		if( g_pConfig->UseBumpmapping() && params[NORMALMAP]->IsDefined() && params[BASETEXTURE]->IsDefined() )
 		{
 			SET_FLAGS2( MATERIAL_VAR2_LIGHTING_BUMPED_LIGHTMAP );
 		}
@@ -160,6 +224,14 @@ BEGIN_VS_SHADER( Water_DX90,
 		{
 			LoadTexture( BASETEXTURE, TEXTUREFLAGS_SRGB );
 		}
+		if ( params[FLOWMAP]->IsDefined() )
+		{
+			LoadTexture( FLOWMAP );
+		}
+		if ( params[FLOW_NOISE_TEXTURE]->IsDefined() )
+		{
+			LoadTexture( FLOW_NOISE_TEXTURE );
+		}
 	}
 
 	inline void GetVecParam( int constantVar, float *val )
@@ -179,6 +251,16 @@ BEGIN_VS_SHADER( Water_DX90,
 	inline void DrawReflectionRefraction( IMaterialVar **params, IShaderShadow* pShaderShadow,
 		IShaderDynamicAPI* pShaderAPI, bool bReflection, bool bRefraction ) 
 	{
+		bool bHasBaseTexture = params[BASETEXTURE]->IsTexture();
+		bool bHasFlowmap = !bHasBaseTexture && params[FLOWMAP]->IsTexture() && g_pHardwareConfig->SupportsPixelShaders_2_b();
+		bool bAboveWater = ( params[ABOVEWATER]->GetIntValue() != 0 );
+		bool bLightmapWaterFog = !bHasBaseTexture && bAboveWater && ( params[LIGHTMAPWATERFOG]->GetIntValue() != 0 );
+		Vector4D Scroll1;
+		params[SCROLL1]->GetVecValue( Scroll1.Base(), 4 );
+		bool bMultiTexture = !bHasBaseTexture && !bHasFlowmap && ( fabs( Scroll1.x ) > 0.0f );
+		bool bBlurryRefract = !bHasFlowmap && ( params[BLURREFRACT]->GetIntValue() != 0 );
+		int nFlowDebug = bHasFlowmap ? clamp( params[FLOW_DEBUG]->GetIntValue(), 0, 1 ) : 0;
+
 		SHADOW_STATE
 		{
 			SetInitialShadowState( );
@@ -186,29 +268,38 @@ BEGIN_VS_SHADER( Water_DX90,
 			{
 				// refract sampler
 				pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
-				pShaderShadow->EnableTexture( SHADER_SAMPLER1, true );
 				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, true );
 			}
 			if( bReflection )
 			{
 				// reflect sampler
 				pShaderShadow->EnableTexture( SHADER_SAMPLER2, true );
-				pShaderShadow->EnableTexture( SHADER_SAMPLER3, true );
 				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER2, true );
-				if( params[BASETEXTURE]->IsTexture() )
-				{
-					// BASETEXTURE
-					pShaderShadow->EnableTexture( SHADER_SAMPLER1, true );
-					pShaderShadow->EnableSRGBRead( SHADER_SAMPLER1, true );
-					// LIGHTMAP
-					pShaderShadow->EnableTexture( SHADER_SAMPLER3, true );
-					pShaderShadow->EnableSRGBRead( SHADER_SAMPLER3, true );
-				}
+			}
+			if( bHasBaseTexture )
+			{
+				// BASETEXTURE
+				pShaderShadow->EnableTexture( SHADER_SAMPLER1, true );
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER1, true );
+			}
+			else if ( bHasFlowmap )
+			{
+				// FLOWMAP (linear RG velocity vectors)
+				pShaderShadow->EnableTexture( SHADER_SAMPLER1, true );
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER1, false );
+			}
+			if ( bHasBaseTexture || bLightmapWaterFog )
+			{
+				// LIGHTMAP
+				pShaderShadow->EnableTexture( SHADER_SAMPLER3, true );
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER3, g_pHardwareConfig->GetHDRType() == HDR_TYPE_NONE );
 			}
 			// normal map
 			pShaderShadow->EnableTexture( SHADER_SAMPLER4, true );
-			// Normalizing cube map
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER4, false );
+			// Flow noise texture (or normalizing cube map)
 			pShaderShadow->EnableTexture( SHADER_SAMPLER5, true );
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER5, false );
 
 			int fmt = VERTEX_POSITION | VERTEX_NORMAL | VERTEX_TANGENT_S | VERTEX_TANGENT_T;
 
@@ -216,18 +307,21 @@ BEGIN_VS_SHADER( Water_DX90,
 			// texcoord1 : lightmap texcoord
 			// texcoord2 : lightmap texcoord offset
 			int numTexCoords = 1;
-			if( params[BASETEXTURE]->IsTexture() )
+			if( bHasBaseTexture )
 			{
 				numTexCoords = 3;
 			}
+			else if ( bLightmapWaterFog )
+			{
+				numTexCoords = 2;
+			}
 			pShaderShadow->VertexShaderVertexFormat( fmt, numTexCoords, 0, 0 );
-			
-			Vector4D Scroll1;
-			params[SCROLL1]->GetVecValue( Scroll1.Base(), 4 );
 
 			DECLARE_STATIC_VERTEX_SHADER( water_vs20 );
-			SET_STATIC_VERTEX_SHADER_COMBO( MULTITEXTURE,fabs(Scroll1.x) > 0.0);
-			SET_STATIC_VERTEX_SHADER_COMBO( BASETEXTURE, params[BASETEXTURE]->IsTexture() );
+			SET_STATIC_VERTEX_SHADER_COMBO( MULTITEXTURE, bMultiTexture );
+			SET_STATIC_VERTEX_SHADER_COMBO( BASETEXTURE, bHasBaseTexture );
+			SET_STATIC_VERTEX_SHADER_COMBO( FLOWMAP, bHasFlowmap );
+			SET_STATIC_VERTEX_SHADER_COMBO( LIGHTMAPWATERFOG, bLightmapWaterFog );
 			SET_STATIC_VERTEX_SHADER( water_vs20 );
 
 			// "REFLECT" "0..1"
@@ -236,23 +330,27 @@ BEGIN_VS_SHADER( Water_DX90,
 			if ( g_pHardwareConfig->SupportsPixelShaders_2_b() )
 			{
 				DECLARE_STATIC_PIXEL_SHADER( water_ps20b );
-				SET_STATIC_PIXEL_SHADER_COMBO( REFLECT,  bReflection );
-				SET_STATIC_PIXEL_SHADER_COMBO( REFRACT,  bRefraction );
-				SET_STATIC_PIXEL_SHADER_COMBO( ABOVEWATER,  params[ABOVEWATER]->GetIntValue() );
-				SET_STATIC_PIXEL_SHADER_COMBO( MULTITEXTURE,fabs(Scroll1.x) > 0.0);
-				SET_STATIC_PIXEL_SHADER_COMBO( BASETEXTURE, params[BASETEXTURE]->IsTexture() );
-				SET_STATIC_PIXEL_SHADER_COMBO( BLURRY_REFRACT, params[BLURREFRACT]->GetIntValue() );
+				SET_STATIC_PIXEL_SHADER_COMBO( REFLECT, bReflection );
+				SET_STATIC_PIXEL_SHADER_COMBO( REFRACT, bRefraction );
+				SET_STATIC_PIXEL_SHADER_COMBO( ABOVEWATER, bAboveWater );
+				SET_STATIC_PIXEL_SHADER_COMBO( MULTITEXTURE, bMultiTexture );
+				SET_STATIC_PIXEL_SHADER_COMBO( BASETEXTURE, bHasBaseTexture );
+				SET_STATIC_PIXEL_SHADER_COMBO( BLURRY_REFRACT, bBlurryRefract );
+				SET_STATIC_PIXEL_SHADER_COMBO( FLOWMAP, bHasFlowmap );
+				SET_STATIC_PIXEL_SHADER_COMBO( LIGHTMAPWATERFOG, bLightmapWaterFog );
+				SET_STATIC_PIXEL_SHADER_COMBO( FLOW_DEBUG, nFlowDebug );
 				SET_STATIC_PIXEL_SHADER_COMBO( NORMAL_DECODE_MODE, (int) NORMAL_DECODE_NONE );
 				SET_STATIC_PIXEL_SHADER( water_ps20b );
 			}
 			else
 			{
 				DECLARE_STATIC_PIXEL_SHADER( water_ps20 );
-				SET_STATIC_PIXEL_SHADER_COMBO( REFLECT,  bReflection );
-				SET_STATIC_PIXEL_SHADER_COMBO( REFRACT,  bRefraction );
-				SET_STATIC_PIXEL_SHADER_COMBO( ABOVEWATER,  params[ABOVEWATER]->GetIntValue() );
-				SET_STATIC_PIXEL_SHADER_COMBO( MULTITEXTURE,fabs(Scroll1.x) > 0.0);
-				SET_STATIC_PIXEL_SHADER_COMBO( BASETEXTURE, params[BASETEXTURE]->IsTexture() );
+				SET_STATIC_PIXEL_SHADER_COMBO( REFLECT, bReflection );
+				SET_STATIC_PIXEL_SHADER_COMBO( REFRACT, bRefraction );
+				SET_STATIC_PIXEL_SHADER_COMBO( ABOVEWATER, bAboveWater );
+				SET_STATIC_PIXEL_SHADER_COMBO( MULTITEXTURE, bMultiTexture );
+				SET_STATIC_PIXEL_SHADER_COMBO( BASETEXTURE, bHasBaseTexture );
+				SET_STATIC_PIXEL_SHADER_COMBO( LIGHTMAPWATERFOG, bLightmapWaterFog );
 				SET_STATIC_PIXEL_SHADER_COMBO( NORMAL_DECODE_MODE, (int) NORMAL_DECODE_NONE );
 				SET_STATIC_PIXEL_SHADER( water_ps20 );
 			}
@@ -277,13 +375,34 @@ BEGIN_VS_SHADER( Water_DX90,
 				BindTexture( SHADER_SAMPLER2, REFLECTTEXTURE, -1 );
 			}
 			BindTexture( SHADER_SAMPLER4, NORMALMAP, BUMPFRAME );
-			if( params[BASETEXTURE]->IsTexture() )
+			if( bHasBaseTexture )
 			{
 				BindTexture( SHADER_SAMPLER1, BASETEXTURE, FRAME );
+			}
+			else if ( bHasFlowmap )
+			{
+				BindTexture( SHADER_SAMPLER1, FLOWMAP, FLOWMAPFRAME );
+			}
+			if ( bHasBaseTexture || bLightmapWaterFog )
+			{
 				pShaderAPI->BindStandardTexture( SHADER_SAMPLER3, TEXTURE_LIGHTMAP );
 			}
 
-			pShaderAPI->BindStandardTexture( SHADER_SAMPLER5, TEXTURE_NORMALIZATION_CUBEMAP_SIGNED );
+			if ( bHasFlowmap )
+			{
+				if ( params[FLOW_NOISE_TEXTURE]->IsTexture() )
+				{
+					BindTexture( SHADER_SAMPLER5, FLOW_NOISE_TEXTURE, -1 );
+				}
+				else
+				{
+					pShaderAPI->BindStandardTexture( SHADER_SAMPLER5, TEXTURE_GREY );
+				}
+			}
+			else
+			{
+				pShaderAPI->BindStandardTexture( SHADER_SAMPLER5, TEXTURE_NORMALIZATION_CUBEMAP_SIGNED );
+			}
 			
 			// Refraction tint
 			if( bRefraction )
@@ -357,13 +476,47 @@ BEGIN_VS_SHADER( Water_DX90,
 
 			pShaderAPI->SetPixelShaderFogParams( 8 );
 
+
+			float vEyePos[4];
+			pShaderAPI->GetWorldSpaceCameraPosition( vEyePos );
+			vEyePos[3] = 0.0f;
+			pShaderAPI->SetPixelShaderConstant( 9, vEyePos );
+
+			if ( bHasFlowmap )
+			{
+				float flWorldUvScale = params[FLOW_WORLDUVSCALE]->GetFloatValue();
+				float flNormalUvScale = params[FLOW_NORMALUVSCALE]->GetFloatValue();
+				if ( fabsf( flNormalUvScale ) < 1e-4f )
+					flNormalUvScale = 1.0f;
+				float flBumpStrength = params[FLOW_BUMPSTRENGTH]->GetFloatValue();
+				float flTimeScale = params[FLOW_TIMESCALE]->GetFloatValue();
+				float flTimeInterval = params[FLOW_TIMEINTERVALINSECONDS]->GetFloatValue();
+				if ( flTimeInterval < 1e-3f )
+					flTimeInterval = 0.4f;
+				float flTimeInIntervals = ( curtime * flTimeScale ) / ( flTimeInterval * 2.0f );
+
+				float c10[4] = { flWorldUvScale, 1.0f / flNormalUvScale, flBumpStrength, flTimeInIntervals };
+				pShaderAPI->SetPixelShaderConstant( 10, c10, 1 );
+
+				float vFlowScrollRate[2] = { 0.0f, 0.0f };
+				params[FLOWMAPSCROLLRATE]->GetVecValue( vFlowScrollRate, 2 );
+				float c11[4] =
+				{
+					params[FLOW_UVSCROLLDISTANCE]->GetFloatValue(),
+					params[FLOW_NOISE_SCALE]->GetFloatValue(),
+					curtime * vFlowScrollRate[0],
+					curtime * vFlowScrollRate[1]
+				};
+				pShaderAPI->SetPixelShaderConstant( 11, c11, 1 );
+			}
+
 			DECLARE_DYNAMIC_VERTEX_SHADER( water_vs20 );
 			SET_DYNAMIC_VERTEX_SHADER( water_vs20 );
 			
 			if ( g_pHardwareConfig->SupportsPixelShaders_2_b() )
 			{
 				DECLARE_DYNAMIC_PIXEL_SHADER( water_ps20b );
-				SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo() );
+				SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo1( true ) );
 				SET_DYNAMIC_PIXEL_SHADER_COMBO( WRITE_DEPTH_TO_DESTALPHA, pShaderAPI->ShouldWriteDepthToDestAlpha() );
 				SET_DYNAMIC_PIXEL_SHADER( water_ps20b );
 			}
@@ -473,6 +626,11 @@ BEGIN_VS_SHADER( Water_DX90,
 			};
 			pShaderAPI->SetPixelShaderConstant( 1, cheapWaterParams );
 
+			float vEyePos[4];
+			pShaderAPI->GetWorldSpaceCameraPosition( vEyePos );
+			vEyePos[3] = 0.0f;
+			pShaderAPI->SetPixelShaderConstant( 4, vEyePos );
+
 			if( g_pConfig->bShowSpecular )
 			{
 				SetPixelShaderConstant( 2, REFLECTTINT, REFLECTBLENDFACTOR );
@@ -506,7 +664,7 @@ BEGIN_VS_SHADER( Water_DX90,
 			{
 				DECLARE_DYNAMIC_PIXEL_SHADER( watercheap_ps20b );
 				SET_DYNAMIC_PIXEL_SHADER_COMBO( HDRENABLED,  IsHDREnabled() );
-				SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo() );
+				SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo1( true ) );
 				SET_DYNAMIC_PIXEL_SHADER( watercheap_ps20b );
 			}
 			else
@@ -540,7 +698,7 @@ BEGIN_VS_SHADER( Water_DX90,
 		}
 		Assert( !( bForceCheap && bForceExpensive ) );
 
-		bool bRefraction = params[REFRACTTEXTURE]->IsTexture();
+		bool bRefraction = params[REFRACTTEXTURE]->IsTexture() && ( !params[REFRACT]->IsDefined() || params[REFRACT]->GetIntValue() != 0 );
 #ifdef _X360
 		bool bReflection = params[REFLECTTEXTURE]->IsTexture();
 #else

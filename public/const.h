@@ -62,7 +62,7 @@
 #define SP_MODEL_INDEX_BITS			13
 
 // How many bits to use to encode an edict.
-#define	MAX_EDICT_BITS				11			// # of bits needed to represent max edicts
+#define	MAX_EDICT_BITS				13			// # of bits needed to represent max edicts (8192 edicts / 16384 total entities, Garry's Mod limit)
 // Max # of edicts in a level
 #define	MAX_EDICTS					(1<<MAX_EDICT_BITS)
 
@@ -257,8 +257,9 @@ enum SolidFlags_t
 	FSOLID_USE_TRIGGER_BOUNDS	= 0x0080,	// Uses a special trigger bounds separate from the normal OBB
 	FSOLID_ROOT_PARENT_ALIGNED	= 0x0100,	// Collisions are defined in root parent's local coordinate space
 	FSOLID_TRIGGER_TOUCH_DEBRIS	= 0x0200,	// This trigger will touch debris objects
+	FSOLID_COLLIDE_WITH_OWNER	= 0x0400,	// Mapbase: allow collisions with owner
 
-	FSOLID_MAX_BITS	= 10
+	FSOLID_MAX_BITS	= 11
 };
 
 //-----------------------------------------------------------------------------

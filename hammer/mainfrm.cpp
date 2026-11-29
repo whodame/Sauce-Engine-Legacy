@@ -133,10 +133,10 @@ BEGIN_MESSAGE_MAP(CMainFrame, CMDIFrameWnd)
 	ON_COMMAND_EX(ID_TOOLS_SOUND_BROWSER, OnSoundBrowser)
 	ON_COMMAND_EX(ID_FILE_RELOAD_SOUNDS, OnReloadSounds)
     ON_UPDATE_COMMAND_UI(ID_MODE_APPLICATOR, OnUpdateApplicatorUI)
-	ON_COMMAND(ID_HELP_FINDER, CMDIFrameWnd::OnHelpFinder)
-	ON_COMMAND(ID_HELP, CMDIFrameWnd::OnHelp)
-	ON_COMMAND(ID_CONTEXT_HELP, CMDIFrameWnd::OnContextHelp)
-	ON_COMMAND(ID_DEFAULT_HELP, CMDIFrameWnd::OnHelpFinder)
+	ON_COMMAND(ID_HELP_FINDER, OnHelpFinder)
+	ON_COMMAND(ID_HELP, OnHelpFinder)
+	ON_COMMAND(ID_CONTEXT_HELP, OnHelpFinder)
+	ON_COMMAND(ID_DEFAULT_HELP, OnHelpFinder)
 	ON_COMMAND(ID_HDR, OnHDR)
 	ON_WM_HELPINFO()
 	ON_WM_SYSCOMMAND()
@@ -719,7 +719,7 @@ void CMainFrame::UpdateAllDocViews(DWORD dwCmd)
 //			hTask - task becoming active.
 //-----------------------------------------------------------------------------
 #if _MSC_VER < 1300
-void CMainFrame::OnActivateApp(BOOL bActive, HTASK hTask)
+void CMainFrame::OnActivateApp(BOOL bActive, DWORD hTask)
 #else
 void CMainFrame::OnActivateApp(BOOL bActive, DWORD hTask)
 #endif
@@ -925,7 +925,7 @@ void CMainFrame::OnPaint(void)
 //			sets the timer.  This is now also called for the autosave timer.
 // Input  : nIDEvent - 
 //-----------------------------------------------------------------------------
-void CMainFrame::OnTimer(UINT nIDEvent) 
+void CMainFrame::OnTimer(UINT_PTR nIDEvent) 
 {
 	if (!::IsWindow(m_hWnd))
 	{
@@ -1854,7 +1854,7 @@ bool CMainFrame::VerifyBarState(void)
 // Input  : dwData - 
 //			nCmd - 
 //-----------------------------------------------------------------------------
-void CMainFrame::WinHelp(DWORD dwData, UINT nCmd)
+void CMainFrame::WinHelp(DWORD_PTR dwData, UINT nCmd)
 {
 	// dvs: HACK: just punt them to the main help page
 	APP()->OpenURL(ID_HELP_TOPICS, m_hWnd);

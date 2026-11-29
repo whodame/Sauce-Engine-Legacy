@@ -43,6 +43,13 @@ CBaseEntity *CreateEntityByName( const char *className, int iForceEdictIndex )
 	}
 
 	IServerNetworkable *pNetwork = EntityFactoryDictionary()->Create( className );
+	bool bFallbackPlayerStart = false;
+	if ( !pNetwork && className && Q_strnicmp( className, "info_player_", 12 ) == 0 )
+	{
+		// Adapt any unknown Source game/mod info_player_* spawn entity cleanly as a point spawn entity.
+		pNetwork = EntityFactoryDictionary()->Create( "info_player_start" );
+		bFallbackPlayerStart = ( pNetwork != NULL );
+	}
 	g_pForceAttachEdict = NULL;
 
 	if ( !pNetwork )
@@ -50,6 +57,10 @@ CBaseEntity *CreateEntityByName( const char *className, int iForceEdictIndex )
 
 	CBaseEntity *pEntity = pNetwork->GetBaseEntity();
 	Assert( pEntity );
+	if ( bFallbackPlayerStart )
+	{
+		pEntity->SetClassname( className );
+	}
 	return pEntity;
 }
 
@@ -355,12 +366,14 @@ void MapEntity_ParseAllEntities(const char *pMapData, IMapEntityFilter *pFilter,
 		if (pEntity == NULL)
 			continue;
 
+		int nCurMapDataLen = pMapData ? (int)((pMapData - pCurMapData) + 2) : (int)Q_strlen(pCurMapData);
+
 		if (pEntity->IsTemplate())
 		{
 			// It's a template entity. Squirrel away its keyvalue text so that we can
 			// recreate the entity later via a spawner. pMapData points at the '}'
 			// so we must add one to include it in the string.
-			Templates_Add(pEntity, pCurMapData, (pMapData - pCurMapData) + 2);
+			Templates_Add(pEntity, pCurMapData, nCurMapDataLen);
 
 			// Remove the template entity so that it does not show up in FindEntityXXX searches.
 			UTIL_Remove(pEntity);
@@ -429,7 +442,7 @@ void MapEntity_ParseAllEntities(const char *pMapData, IMapEntityFilter *pFilter,
 			pSpawnList[nEntities].m_pDeferredParent = NULL;
 
 			pSpawnMapData[nEntities].m_pMapData = pCurMapData;
-			pSpawnMapData[nEntities].m_iMapDataLength = (pMapData - pCurMapData) + 2;
+			pSpawnMapData[nEntities].m_iMapDataLength = nCurMapDataLen;
 			nEntities++;
 		}
 	}
@@ -575,7 +588,7 @@ const char *MapEntity_ParseEntity(CBaseEntity *&pEntity, const char *pEntData, I
 		}
 		else
 		{
-			Warning("Can't init %s\n", className);
+			DevWarning("Can't init %s\n", className);
 		}
 	}
 	else

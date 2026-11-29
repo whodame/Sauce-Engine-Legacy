@@ -406,19 +406,39 @@ void CIndexBuffer::Create( IDirect3DDevice9 *pD3D )
 		desc.Pool, 
 		&m_pIB, 
 		NULL );
-	if ( hr != D3D_OK )
+	if ( FAILED( hr ) || !m_pIB )
 	{
-		Warning( "CreateIndexBuffer failed!\n" );
-	}
-
-	if ( ( hr == D3DERR_OUTOFVIDEOMEMORY ) || ( hr == E_OUTOFMEMORY ) )
-	{
-		// Don't have the memory for this.  Try flushing all managed resources
-		// out of vid mem and try again.
-		// FIXME: need to record this
+		// Flush managed resources and retry at requested size first
 		pD3D->EvictManagedResources();
 		hr = pD3D->CreateIndexBuffer( m_IndexCount * IndexSize(),
 			desc.Usage, desc.Format, desc.Pool, &m_pIB, NULL );
+	}
+
+	// Gracefully halve dynamic index buffer size on older DX9 drivers / low-VRAM GPUs
+	if ( ( FAILED( hr ) || !m_pIB ) && m_bDynamic )
+	{
+		const int nMinIndices = 32768;
+		int nRequestedIndices = m_IndexCount;
+		int nTryIndices = m_IndexCount;
+		while ( ( FAILED( hr ) || !m_pIB ) && nTryIndices > nMinIndices )
+		{
+			nTryIndices = ALIGN_VALUE( Max( nMinIndices, nTryIndices / 2 ), 2 );
+			pD3D->EvictManagedResources();
+			hr = pD3D->CreateIndexBuffer( nTryIndices * IndexSize(),
+				desc.Usage, desc.Format, desc.Pool, &m_pIB, NULL );
+			if ( SUCCEEDED( hr ) && m_pIB )
+			{
+				Warning( "CIndexBuffer::Create: reduced dynamic IB from %d to %d indices for driver compatibility\n", nRequestedIndices, nTryIndices );
+				m_IndexCount = nTryIndices;
+				break;
+			}
+		}
+	}
+
+	if ( FAILED( hr ) || !m_pIB )
+	{
+		Warning( "CreateIndexBuffer failed! (count=%d, dynamic=%d, hr=0x%08X)\n",
+			m_IndexCount, (int)m_bDynamic, (unsigned int)hr );
 	}
 
 	Assert( m_pIB );
@@ -850,6 +870,19 @@ inline unsigned short* CIndexBuffer::Lock( bool bReadOnly, int numIndices, int& 
 	{
 		hr = m_pIB->Lock( position * IndexSize(), numIndices * IndexSize(), 
 						   reinterpret_cast< void** >( &pLockedData ), dwFlags );
+		if ( FAILED( hr ) || !pLockedData )
+		{
+			pLockedData = NULL;
+			Dx9Device()->EvictManagedResources();
+			hr = m_pIB->Lock( position * IndexSize(), numIndices * IndexSize(),
+							   reinterpret_cast< void** >( &pLockedData ), dwFlags );
+		}
+		if ( ( FAILED( hr ) || !pLockedData ) && m_bDynamic && ( dwFlags & ( D3DLOCK_DISCARD | D3DLOCK_NOOVERWRITE ) ) )
+		{
+			pLockedData = NULL;
+			hr = m_pIB->Lock( position * IndexSize(), numIndices * IndexSize(),
+							   reinterpret_cast< void** >( &pLockedData ), D3DLOCK_NOSYSLOCK );
+		}
 	}
 #else
 	if ( m_bDynamic )
@@ -883,6 +916,8 @@ inline unsigned short* CIndexBuffer::Lock( bool bReadOnly, int numIndices, int& 
 	}
 
 	Assert( pLockedData != NULL );
+	if ( !pLockedData )
+		return 0;
 	   
 	if ( !IsX360() )
 	{

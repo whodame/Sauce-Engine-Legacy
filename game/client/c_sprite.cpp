@@ -342,7 +342,20 @@ void C_SpriteRenderer::GetSpriteAxes( SPRITETYPE type,
 		break;
 
 	default:
-		Warning( "GetSpriteAxes: Bad sprite type %d\n", type );
+		{
+			static int s_nBadSpriteTypeWarnCount = 0;
+			if ( s_nBadSpriteTypeWarnCount < 16 )
+			{
+				Warning( "GetSpriteAxes: Bad sprite type %d\n", type );
+				++s_nBadSpriteTypeWarnCount;
+			}
+			for ( i = 0; i < 3; i++ )
+			{
+				up[i]		= CurrentViewUp()[i];
+				right[i]	= CurrentViewRight()[i];
+				forward[i]	= CurrentViewForward()[i];
+			}
+		}
 		break;
 	}
 }
@@ -378,7 +391,7 @@ int C_SpriteRenderer::DrawSprite(
 
 	// Get extra data
 	CEngineSprite *psprite = (CEngineSprite *)modelinfo->GetModelExtraData( model );
-	if ( !psprite )
+	if ( !psprite || rendermode < 0 || rendermode >= kRenderModeCount || !psprite->GetMaterial( (RenderMode_t)rendermode ) )
 	{
 		return 0;
 	}
@@ -399,10 +412,38 @@ int C_SpriteRenderer::DrawSprite(
 				if ( group == RENDER_GROUP_VIEW_MODEL_TRANSLUCENT || group == RENDER_GROUP_VIEW_MODEL_OPAQUE )
 					return 0;
 			}
+#ifdef MAPBASE
+			if (ent->m_iViewHideFlags > 0)
+			{
+				// Hide this entity if it's not supposed to be drawn in this view.
+				if (ent->m_iViewHideFlags & (1 << CurrentViewID()))
+				{
+					return 0;
+				}
+			}
+#endif
 			QAngle temp;
 			ent->GetAttachment( attachmentindex, effect_origin, temp );
 		}
 	}
+	
+#ifdef MAPBASE
+	if ( entity )
+	{
+		C_BaseEntity *ent = entity->GetBaseEntity();
+		if ( ent )
+		{
+			if (ent->m_iViewHideFlags > 0)
+			{
+				// Hide this entity if it's not supposed to be drawn in this view.
+				if (ent->m_iViewHideFlags & (1 << CurrentViewID()))
+				{
+					return 0;
+				}
+			}
+		}
+	}
+#endif
 
 	if ( rendermode != kRenderNormal )
 	{

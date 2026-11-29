@@ -51,7 +51,8 @@ def build(bld):
 		'../../public/tier1',
 		'../../vgui2/include',
 		'../../vgui2/controls',
-		'../shared'
+		'../shared',
+		'../../utils/common'
 	]
 
 	base_libs = [
@@ -66,6 +67,7 @@ def build(bld):
 		'mathlib',
 		'vstdlib',
 		'choreoobjects',
+		'vscript',
 		'steam_api',
 		'bitmap',
 		'vtf',
@@ -73,14 +75,14 @@ def build(bld):
 		'ZLIB'
 	]
 	if bld.env.DEST_OS == 'win32':
-		base_libs += ['USER32']
+		base_libs += ['USER32', 'WS2_32']
 
 	for game_name in game_list:
 		game = vpc_parser.parse_vpcs( bld.env, games[game_name], '../..' )
 
 		install_path = bld.env.LIBDIR if bld.env.DEST_OS == 'android' else (bld.env.PREFIX + '/' + game_name + '/bin')
 
-		source = ['in_touch.cpp'] + game["sources"] + ['../../public/tier0/memoverride.cpp']
+		source = ['in_touch.cpp', '../../raytrace/raytrace.cpp', '../../raytrace/trace2.cpp'] + game["sources"] + ['../../public/tier0/memoverride.cpp']
 		includes = list(base_includes) + game["includes"]
 		defines = [d for d in game["defines"] if d != 'PROTECTED_THINGS_ENABLE']
 

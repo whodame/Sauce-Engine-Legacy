@@ -32,7 +32,20 @@ BEGIN_VS_SHADER( Sky_HDR_DX9, "Help for Sky_HDR_DX9 shader" )
 
 	SHADER_FALLBACK
 	{
-		if( g_pHardwareConfig->GetDXSupportLevel() < 90 || g_pHardwareConfig->GetHDRType() == HDR_TYPE_NONE )
+		if ( g_pHardwareConfig->GetDXSupportLevel() < 90 )
+		{
+			return "Sky_DX9";
+		}
+		bool bHasHDRTex = params[HDRCOMPRESSEDTEXTURE]->IsDefined() ||
+						  params[HDRCOMPRESSEDTEXTURE0]->IsDefined() ||
+						  params[HDRBASETEXTURE]->IsDefined();
+		if ( !bHasHDRTex )
+		{
+			return "Sky_DX9";
+		}
+		// Only fall back to LDR Sky_DX9 when HDR is off IF the VMT actually provides a $basetexture.
+		// CS:GO HDR-only skyboxes (e.g. sky_dust) only define $hdrcompressedtexture / $hdrbasetexture.
+		if ( g_pHardwareConfig->GetHDRType() == HDR_TYPE_NONE && params[BASETEXTURE]->IsDefined() )
 		{
 			return "Sky_DX9";
 		}
@@ -117,6 +130,10 @@ BEGIN_VS_SHADER( Sky_HDR_DX9, "Help for Sky_HDR_DX9 shader" )
 				{
 					LoadTexture( HDRBASETEXTURE, HDRBASETEXTURE == nSampler0 ? nSamplerZeroFlags : 0 );
 				}
+				if ( params[BASETEXTURE]->IsDefined() )
+				{
+					LoadTexture( BASETEXTURE, TEXTUREFLAGS_SRGB );
+				}
 			}
 		}
 	}
@@ -172,8 +189,14 @@ BEGIN_VS_SHADER( Sky_HDR_DX9, "Help for Sky_HDR_DX9 shader" )
 				}
 				else
 				{
-					ITexture *txtr=params[HDRBASETEXTURE]->GetTextureValue();
-					ImageFormat fmt=txtr->GetImageFormat();
+					int nTexParam = HDRBASETEXTURE;
+					if ( !params[HDRBASETEXTURE]->IsTexture() ||
+						 ( params[HDRBASETEXTURE]->GetTextureValue()->IsError() && params[BASETEXTURE]->IsTexture() && !params[BASETEXTURE]->GetTextureValue()->IsError() ) )
+					{
+						nTexParam = BASETEXTURE;
+					}
+					ITexture *txtr = params[nTexParam]->IsTexture() ? params[nTexParam]->GetTextureValue() : NULL;
+					ImageFormat fmt = txtr ? txtr->GetImageFormat() : IMAGE_FORMAT_UNKNOWN;
 					if ((fmt==IMAGE_FORMAT_RGBA16161616F) || (fmt==IMAGE_FORMAT_RGBA16161616))
 						pShaderShadow->EnableSRGBRead(SHADER_SAMPLER0,false);
 					else
@@ -264,9 +287,15 @@ BEGIN_VS_SHADER( Sky_HDR_DX9, "Help for Sky_HDR_DX9 shader" )
 				}
 				else
 				{
-					BindTexture( SHADER_SAMPLER0, HDRBASETEXTURE, FRAME );
-					ITexture *txtr=params[HDRBASETEXTURE]->GetTextureValue();
-					ImageFormat fmt=txtr->GetImageFormat();
+					int nTexParam = HDRBASETEXTURE;
+					if ( !params[HDRBASETEXTURE]->IsTexture() ||
+						 ( params[HDRBASETEXTURE]->GetTextureValue()->IsError() && params[BASETEXTURE]->IsTexture() && !params[BASETEXTURE]->GetTextureValue()->IsError() ) )
+					{
+						nTexParam = BASETEXTURE;
+					}
+					BindTexture( SHADER_SAMPLER0, nTexParam, FRAME );
+					ITexture *txtr = params[nTexParam]->IsTexture() ? params[nTexParam]->GetTextureValue() : NULL;
+					ImageFormat fmt = txtr ? txtr->GetImageFormat() : IMAGE_FORMAT_UNKNOWN;
 					if (
 						(fmt==IMAGE_FORMAT_RGBA16161616) ||
 						( (fmt==IMAGE_FORMAT_RGBA16161616F) && 

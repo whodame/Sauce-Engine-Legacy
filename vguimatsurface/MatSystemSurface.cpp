@@ -350,6 +350,7 @@ InitReturnVal_t CMatSystemSurface::Init( void )
 	pVMTKeyValues->SetInt( "$vertexalpha", 1 );
 	pVMTKeyValues->SetInt( "$ignorez", 1 );
 	pVMTKeyValues->SetInt( "$no_fullbright", 1 );
+	pVMTKeyValues->SetInt( "$nodebugoverride", 1 );
 	
 	if ( ! (CommandLine()->FindParm("-disable_matsurf_noculls")) )
 	{
@@ -700,6 +701,15 @@ void CMatSystemSurface::StartDrawing( void )
 	int x, y, width, height;
 
 	CMatRenderContextPtr pRenderContext( g_pMaterialSystem );
+	// Defensively reset 3D debug/model render states (e.g. mat_wireframe) so VGUI always renders cleanly
+	pRenderContext->SetNumBoneWeights( 0 );
+	pRenderContext->OverrideDepthEnable( false, true );
+	pRenderContext->OverrideColorWriteEnable( false, true );
+	pRenderContext->OverrideAlphaWriteEnable( false, true );
+	pRenderContext->FogMode( MATERIAL_FOG_NONE );
+	pRenderContext->SetHeightClipMode( MATERIAL_HEIGHTCLIPMODE_DISABLE );
+	pRenderContext->SetFlashlightMode( false );
+	pRenderContext->CullMode( MATERIAL_CULLMODE_CCW );
 	pRenderContext->GetViewport( x, y, width, height);
 
 	// we don't want to include x and y from the viewport here. DX will 
@@ -1852,10 +1862,26 @@ bool CMatSystemSurface::AddCustomFontFile( const char *fontName, const char *fon
 	char fullPath[MAX_PATH];
 	bool bFound = false;
 	// windows needs an absolute path for ttf
-	bFound = g_pFullFileSystem->GetLocalPath( fontFileName, fullPath, sizeof( fullPath ) );
+	bFound = g_pFullFileSystem->GetLocalPath( fontFileName, fullPath, sizeof( fullPath ) ) != NULL;
+#if defined( WIN32 ) && !defined( _X360 )
+	if ( !bFound || V_stristr( fullPath, ".vpk" ) != NULL )
+	{
+		CUtlBuffer buf;
+		if ( g_pFullFileSystem->ReadFile( fontFileName, NULL, buf ) && buf.TellPut() > 0 )
+		{
+			DWORD nFontsInstalled = 0;
+			HANDLE hFontRes = ::AddFontMemResourceEx( buf.Base(), buf.TellPut(), NULL, &nFontsInstalled );
+			if ( hFontRes && nFontsInstalled > 0 )
+			{
+				return true;
+			}
+		}
+		bFound = false;
+	}
+#endif
 	if ( !bFound )
 	{
-		Warning( "Couldn't find custom font file '%s'\n", fontFileName );
+		DevMsg( "Couldn't find custom font file '%s'\n", fontFileName );
 		return false;
 	}
 

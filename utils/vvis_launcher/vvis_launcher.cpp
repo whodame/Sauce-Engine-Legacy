@@ -46,8 +46,23 @@ int main(int argc, char* argv[])
 {
 	CommandLine()->CreateCmdLine( argc, argv );
 	const char *pDLLName = "vvis_dll.dll";
-	
+
+#ifdef MAPBASE
+	char filename[128];
+	Q_FileBase( argv[0], filename, sizeof( filename ) );
+	char customDllName[160];
+	Q_snprintf( customDllName, sizeof( customDllName ), "%s_dll.dll", filename );
+	pDLLName = customDllName;
+
 	CSysModule *pModule = Sys_LoadModule( pDLLName );
+	if ( !pModule )
+	{
+		pDLLName = "vvis_dll.dll";
+		pModule = Sys_LoadModule( pDLLName );
+	}
+#else
+	CSysModule *pModule = Sys_LoadModule( pDLLName );
+#endif
 	if ( !pModule )
 	{
 		printf( "vvis launcher error: can't load %s\n%s", pDLLName, GetLastErrorString() );

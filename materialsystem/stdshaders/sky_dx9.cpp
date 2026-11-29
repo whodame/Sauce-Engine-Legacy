@@ -15,6 +15,8 @@
 BEGIN_VS_SHADER( Sky_DX9, "Help for Sky_DX9 shader" )
 
 	BEGIN_SHADER_PARAMS
+		SHADER_PARAM( HDRBASETEXTURE, SHADER_PARAM_TYPE_TEXTURE, "", "HDR base texture fallback" )
+		SHADER_PARAM( HDRCOMPRESSEDTEXTURE, SHADER_PARAM_TYPE_TEXTURE, "", "HDR compressed texture fallback" )
 		SHADER_PARAM_OVERRIDE( COLOR, SHADER_PARAM_TYPE_VEC3, "[ 1 1 1]", "color multiplier", SHADER_PARAM_NOT_EDITABLE )
 		SHADER_PARAM_OVERRIDE( ALPHA, SHADER_PARAM_TYPE_FLOAT, "1.0", "unused", SHADER_PARAM_NOT_EDITABLE )
 	END_SHADER_PARAMS
@@ -35,22 +37,42 @@ BEGIN_VS_SHADER( Sky_DX9, "Help for Sky_DX9 shader" )
 	}
 	SHADER_INIT
 	{
-		if (params[BASETEXTURE]->IsDefined())
+		int nTexParam = BASETEXTURE;
+		if ( !params[BASETEXTURE]->IsDefined() )
 		{
-			ImageFormat fmt = params[BASETEXTURE]->GetTextureValue()->GetImageFormat();
-			LoadTexture( BASETEXTURE, (fmt==IMAGE_FORMAT_RGBA16161616F) || (fmt==IMAGE_FORMAT_RGBA16161616) ? 0 : TEXTUREFLAGS_SRGB );
+			if ( params[HDRBASETEXTURE]->IsDefined() )
+				nTexParam = HDRBASETEXTURE;
+			else if ( params[HDRCOMPRESSEDTEXTURE]->IsDefined() )
+				nTexParam = HDRCOMPRESSEDTEXTURE;
+		}
+		if ( params[nTexParam]->IsDefined() )
+		{
+			ImageFormat fmt = IMAGE_FORMAT_UNKNOWN;
+			if ( params[nTexParam]->IsTexture() )
+			{
+				fmt = params[nTexParam]->GetTextureValue()->GetImageFormat();
+			}
+			LoadTexture( nTexParam, (fmt==IMAGE_FORMAT_RGBA16161616F) || (fmt==IMAGE_FORMAT_RGBA16161616) ? 0 : TEXTUREFLAGS_SRGB );
 		}
 	}
 	SHADER_DRAW
 	{
+		int nTexParam = BASETEXTURE;
+		if ( !params[BASETEXTURE]->IsTexture() )
+		{
+			if ( params[HDRBASETEXTURE]->IsTexture() )
+				nTexParam = HDRBASETEXTURE;
+			else if ( params[HDRCOMPRESSEDTEXTURE]->IsTexture() )
+				nTexParam = HDRCOMPRESSEDTEXTURE;
+		}
 		SHADOW_STATE
 		{
 			SetInitialShadowState();
 
 //			pShaderShadow->EnableAlphaWrites( true );
 			pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
-			ITexture *txtr=params[BASETEXTURE]->GetTextureValue();
-			ImageFormat fmt=txtr->GetImageFormat();
+			ITexture *txtr = params[nTexParam]->IsTexture() ? params[nTexParam]->GetTextureValue() : NULL;
+			ImageFormat fmt = txtr ? txtr->GetImageFormat() : IMAGE_FORMAT_UNKNOWN;
 			if ((fmt==IMAGE_FORMAT_RGBA16161616F) || (fmt==IMAGE_FORMAT_RGBA16161616))
 				pShaderShadow->EnableSRGBRead(SHADER_SAMPLER0,false);
 			else
@@ -79,7 +101,7 @@ BEGIN_VS_SHADER( Sky_DX9, "Help for Sky_DX9 shader" )
 
 		DYNAMIC_STATE
 		{
-			BindTexture( SHADER_SAMPLER0, BASETEXTURE, FRAME );
+			BindTexture( SHADER_SAMPLER0, nTexParam, FRAME );
 			float c1[4]={0,0,0,0};
 			pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_0, c1);
 
@@ -88,8 +110,8 @@ BEGIN_VS_SHADER( Sky_DX9, "Help for Sky_DX9 shader" )
 			{
 				memcpy(c0,params[COLOR]->GetVecValue(),3*sizeof(float));
 			}
-			ITexture *txtr=params[BASETEXTURE]->GetTextureValue();
-			ImageFormat fmt=txtr->GetImageFormat();
+			ITexture *txtr = params[nTexParam]->IsTexture() ? params[nTexParam]->GetTextureValue() : NULL;
+			ImageFormat fmt = txtr ? txtr->GetImageFormat() : IMAGE_FORMAT_UNKNOWN;
 			if (
 				(fmt==IMAGE_FORMAT_RGBA16161616) ||
 				( (fmt==IMAGE_FORMAT_RGBA16161616F) && 

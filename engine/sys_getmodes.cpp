@@ -547,9 +547,15 @@ void CVideoMode_Common::ResetCurrentModeForNewResolution( int nWidth, int nHeigh
 
 	if ( UseVR() || ShouldForceVRActive() )
 	{
-		g_pSourceVR->GetViewportBounds( ISourceVirtualReality::VREye_Left, NULL, NULL, &m_nStereoWidth, &m_nStereoHeight );
-		VRRect_t vrBounds;
-		if( g_pSourceVR->GetDisplayBounds( &vrBounds ) )
+		int nVRW = 0, nVRH = 0;
+		g_pSourceVR->GetViewportBounds( ISourceVirtualReality::VREye_Left, NULL, NULL, &nVRW, &nVRH );
+		if ( nVRW > 0 && nVRH > 0 )
+		{
+			m_nStereoWidth = nVRW;
+			m_nStereoHeight = nVRH;
+		}
+		VRRect_t vrBounds = { 0, 0, 0, 0 };
+		if( g_pSourceVR->GetDisplayBounds( &vrBounds ) && vrBounds.nWidth >= 320 && vrBounds.nHeight >= 240 )
 		{
 			ConVarRef vr_force_windowed( "vr_force_windowed" );
 
@@ -582,6 +588,12 @@ void CVideoMode_Common::ResetCurrentModeForNewResolution( int nWidth, int nHeigh
 			}
 #endif
 		}
+		else
+		{
+			// Modern SteamVR Direct Mode: always keep the desktop mirror windowed
+			// so D3D9 exclusive fullscreen never locks Monitor 1 or deadlocks SteamVR.
+			m_bWindowed = true;
+		}
 	}
 	else if( materials->GetCurrentConfigForVideoCard().m_nVRModeAdapter == materials->GetCurrentAdapter() )
 	{
@@ -612,14 +624,26 @@ bool CVideoMode_Common::CreateGameWindow( int nWidth, int nHeight, bool bWindowe
 			}
 		}
 
-		VRRect_t bounds;
-		g_pSourceVR->GetDisplayBounds( &bounds );
+		VRRect_t bounds = { 0, 0, 0, 0 };
+		if ( g_pSourceVR->GetDisplayBounds( &bounds ) && bounds.nWidth >= 320 && bounds.nHeight >= 240 )
+		{
+			nWidth = bounds.nWidth;
+			nHeight = bounds.nHeight;
 
-		nWidth = bounds.nWidth;
-		nHeight = bounds.nHeight;
-
-		m_nVROverrideX = bounds.nX;
-		m_nVROverrideY = bounds.nY;
+			m_nVROverrideX = bounds.nX;
+			m_nVROverrideY = bounds.nY;
+		}
+		else
+		{
+			// Modern SteamVR Direct Mode: never lock Monitor 1 in exclusive fullscreen
+			// and never fall back to garbage/640x480 dimensions.
+			bWindowed = true;
+			if ( nWidth < 640 || nHeight < 480 )
+			{
+				nWidth = 1280;
+				nHeight = 720;
+			}
+		}
 	}
 
 	// This allows you to have a window of any size.
@@ -1693,14 +1717,19 @@ void CVideoMode_Common::ReadScreenPixels( int x, int y, int w, int h, void *pBuf
 //-----------------------------------------------------------------------------
 void CVideoMode_Common::TakeSnapshotTGA( const char *pFilename )
 {
+    int width = GetModeStereoWidth();
+    int height = GetModeStereoHeight();
+    if ( width <= 0 || height <= 0 )
+        return;
+
     // bitmap bits
-    uint8 *pImage = new uint8[ GetModeStereoWidth() * 3 * GetModeStereoHeight() ];
+    uint8 *pImage = new uint8[ width * 3 * height ];
 
     // Get Bits from the material system
-    ReadScreenPixels( 0, 0, GetModeStereoWidth(), GetModeStereoHeight(), pImage, IMAGE_FORMAT_RGB888 );
+    ReadScreenPixels( 0, 0, width, height, pImage, IMAGE_FORMAT_RGB888 );
 
     CUtlBuffer outBuf;
-    if ( TGAWriter::WriteToBuffer( pImage, outBuf, GetModeStereoWidth(), GetModeStereoHeight(), IMAGE_FORMAT_RGB888,
+    if ( TGAWriter::WriteToBuffer( pImage, outBuf, width, height, IMAGE_FORMAT_RGB888,
         IMAGE_FORMAT_RGB888 ) )
     {
         if ( !g_pFileSystem->WriteFile( pFilename, NULL, outBuf ) )
@@ -1713,7 +1742,7 @@ void CVideoMode_Common::TakeSnapshotTGA( const char *pFilename )
 			szPath[0] = 0;
 			if ( g_pFileSystem->GetLocalPath( pFilename, szPath, sizeof(szPath) ) )
 			{
-				AddScreenshotToSteam( szPath, GetModeStereoWidth(), GetModeStereoHeight() );
+				AddScreenshotToSteam( szPath, width, height );
 			}
 		}
     }
@@ -2188,6 +2217,7 @@ bool CVideoMode_Common::TakeSnapshotJPEGToBuffer( CUtlBuffer& buf, int quality )
 
     // compression data structure
     struct jpeg_compress_struct cinfo;
+    Q_memset( &cinfo, 0, sizeof( cinfo ) );
 
     row_stride = width * 3; // JSAMPLEs per row in image_buffer
 
@@ -2256,7 +2286,8 @@ void CVideoMode_Common::TakeSnapshotJPEG( const char *pFilename, int quality )
 
     // Output buffer
     CUtlBuffer buf( 0, 0 );
-    TakeSnapshotJPEGToBuffer( buf, quality );
+    if ( !TakeSnapshotJPEGToBuffer( buf, quality ) || buf.TellPut() <= 0 )
+        return;
 
     int finalSize = 0;
     FileHandle_t fh = g_pFileSystem->Open( pFilename, "wb" );

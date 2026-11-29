@@ -249,6 +249,11 @@ $Project "Server (HL2)"
 			$File	"hl2\weapon_smg1.cpp"
 			$File	"hl2\weapon_stunstick.cpp"
 			$File	"hl2\weapon_stunstick.h"
+			$File	"mapbase\weapon_custom_hl2.cpp"
+			$File	"mapbase\ai_grenade.cpp"
+			$File	"mapbase\ai_grenade.h"
+			$File	"$SRCDIR\game\shared\mapbase\weapon_custom_scripted.cpp"
+			$File	"$SRCDIR\game\shared\mapbase\weapon_custom_scripted.h"
 
 			$Folder	"Unused"
 			{
