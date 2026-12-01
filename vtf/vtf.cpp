@@ -16,6 +16,7 @@
 #include "s3tc_decode.h"
 #include "utlvector.h"
 #include "vprof_telemetry.h"
+#include "zlib.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -257,6 +258,7 @@ int VTFFileHeaderSize( int nMajorVersion, int nMinorVersion )
 			return sizeof( VTFFileHeaderV7_3_t ) + sizeof( ResourceEntryInfo ) * MAX_RSRC_DICTIONARY_ENTRIES;
 		case 4:
 		case VTF_MINOR_VERSION:
+		case VTF_MINOR_VERSION_7_6:
 			int size1 = sizeof( VTFFileHeader_t );
 			int size2 = sizeof( ResourceEntryInfo ) * MAX_RSRC_DICTIONARY_ENTRIES;
 			int result = size1 + size2;
@@ -695,6 +697,40 @@ bool CVTFTexture::LoadLowResData( CUtlBuffer &buf )
 }
 
 //-----------------------------------------------------------------------------
+// Purpose: Decompresses a VTF v7.6 AXC DEFLATE/ZLIB slice into pDst.
+//-----------------------------------------------------------------------------
+static bool DecompressVtfAuxDeflate( const unsigned char *pSrc, uint32 nSrcSize, unsigned char *pDst, uint32 nDstSize )
+{
+	if ( nSrcSize >= 4 && pSrc[0] == 0x28 && pSrc[1] == 0xB5 && pSrc[2] == 0x2F && pSrc[3] == 0xFD )
+	{
+		Warning( "*** VTF v7.6 AXC ZSTD-compressed texture encountered, but ZSTD runtime is not linked.\n" );
+		return false;
+	}
+
+	uLongf destLen = (uLongf)nDstSize;
+	int zRes = uncompress( pDst, &destLen, pSrc, (uLong)nSrcSize );
+	if ( zRes == Z_OK && destLen == (uLongf)nDstSize )
+		return true;
+
+	// Fallback: raw DEFLATE stream (no zlib header)
+	z_stream zs;
+	memset( &zs, 0, sizeof( zs ) );
+	if ( inflateInit2( &zs, -MAX_WBITS ) != Z_OK )
+		return false;
+
+	zs.next_in = (Bytef *)pSrc;
+	zs.avail_in = (uInt)nSrcSize;
+	zs.next_out = (Bytef *)pDst;
+	zs.avail_out = (uInt)nDstSize;
+
+	zRes = inflate( &zs, Z_FINISH );
+	uLong outTotal = zs.total_out;
+	inflateEnd( &zs );
+
+	return ( zRes == Z_STREAM_END && outTotal == (uLong)nDstSize );
+}
+
+//-----------------------------------------------------------------------------
 // Unserialization of image data
 //-----------------------------------------------------------------------------
 bool CVTFTexture::LoadImageData( CUtlBuffer &buf, const VTFFileHeader_t &header, int nSkipMipLevels )
@@ -757,6 +793,91 @@ bool CVTFTexture::LoadImageData( CUtlBuffer &buf, const VTFFileHeader_t &header,
 	int nGet = buf.TellGet();
 
 retryCubemapLoad:
+	// Check for VTF v7.6 Auxiliary Compression ('A','X','C') resource
+	{
+		size_t nAxcBytes = 0;
+		const uint8 *pAxcData = (const uint8 *)GetResourceData( VTF_RSRC_AUX_COMPRESSION, &nAxcBytes );
+		if ( pAxcData && nAxcBytes >= sizeof( uint32 ) * 2 )
+		{
+			// ResourceMemorySection already consumed the leading 4-byte length tag on load,
+			// so pAxcData starts at: uint16 level, uint16 method, uint32 sizes[...].
+			// Also support alternate Strata layout where a 4-byte auxInfo header precedes sizes.
+			uint16 nAxcLevel = 0;
+			uint16 nAxcMethod = 0;
+			memcpy( &nAxcLevel, pAxcData, sizeof( uint16 ) );
+			memcpy( &nAxcMethod, pAxcData + 2, sizeof( uint16 ) );
+			const uint8 *pCompSizesBytes = pAxcData + 4;
+			size_t nCompEntries = ( nAxcBytes - 4 ) / sizeof( uint32 );
+
+			if ( nAxcLevel > 0 && nCompEntries > 0 )
+			{
+				if ( nAxcMethod == VTF_AUX_COMPRESSION_METHOD_ZSTD )
+				{
+					Warning( "*** VTF v7.6 AXC ZSTD method is not supported in this build.\n" );
+					return false;
+				}
+
+				int nTotalFileMips = header.numMipLevels;
+				int nExpectedEntries = nTotalFileMips * m_nFrameCount * nFacesToRead;
+				if ( (int)nCompEntries >= nExpectedEntries )
+				{
+					CUtlMemory<unsigned char> compScratch;
+					size_t nEntryIdx = 0;
+
+					// Mips are stored coarsest-to-finest on disk:
+					// fileMipIndex = (header.numMipLevels - 1) down to 0
+					for ( int iFileMip = nTotalFileMips - 1; iFileMip >= 0; --iFileMip )
+					{
+						int iMemMip = iFileMip - nSkipMipLevels;
+						bool bKeepMip = ( iMemMip >= 0 && iMemMip < m_nMipCount );
+						int iMipSize = bKeepMip ? ComputeMipSize( iMemMip ) : 0;
+
+						for ( int iFrame = 0; iFrame < m_nFrameCount; ++iFrame )
+						{
+							for ( int iFace = 0; iFace < nFacesToRead; ++iFace )
+							{
+								uint32 nCompSize = 0;
+								memcpy( &nCompSize, pCompSizesBytes + ( nEntryIdx++ ) * sizeof( uint32 ), sizeof( uint32 ) );
+								if ( !bKeepMip )
+								{
+									if ( nCompSize > 0 )
+										buf.SeekGet( CUtlBuffer::SEEK_CURRENT, (int)nCompSize );
+									continue;
+								}
+
+								unsigned char *pMipBits = ImageData( iFrame, iFace, iMemMip );
+								if ( nCompSize == 0 || nCompSize == (uint32)iMipSize )
+								{
+									buf.Get( pMipBits, iMipSize );
+								}
+								else
+								{
+									if ( compScratch.Count() < (int)nCompSize )
+										compScratch.EnsureCapacity( nCompSize );
+									buf.Get( compScratch.Base(), (int)nCompSize );
+									if ( !buf.IsValid() || !DecompressVtfAuxDeflate( compScratch.Base(), nCompSize, pMipBits, (uint32)iMipSize ) )
+									{
+										Warning( "*** Failed to decompress VTF v7.6 AXC mip %d (comp=%u, raw=%d)\n", iMemMip, nCompSize, iMipSize );
+										return false;
+									}
+								}
+							}
+
+							if ( bKeepMip )
+							{
+								for ( int iFace = nFacesToRead; iFace < m_nFaceCount; ++iFace )
+								{
+									memset( ImageData( iFrame, iFace, iMemMip ), 0, iMipSize );
+								}
+							}
+						}
+					}
+					return buf.IsValid();
+				}
+			}
+		}
+	}
+
 	for (int iMip = m_nMipCount; --iMip >= 0; )
 	{
 		// NOTE: This is for older versions...
@@ -948,7 +1069,7 @@ bool CVTFTexture::SetupByteSwap( CUtlBuffer &buf )
 static bool ReadHeaderFromBufferPastBaseHeader( CUtlBuffer &buf, VTFFileHeader_t &header )
 {
 	unsigned char *pBuf = (unsigned char*)(&header) + sizeof(VTFFileBaseHeader_t);
-	if ( header.version[1] <= VTF_MINOR_VERSION && header.version[1] >= 4 )
+	if ( header.version[1] <= VTF_MINOR_VERSION_7_6 && header.version[1] >= 4 )
 	{
 		buf.Get( pBuf, sizeof(VTFFileHeader_t) - sizeof(VTFFileBaseHeader_t) );
 	}
@@ -999,7 +1120,7 @@ bool CVTFTexture::ReadHeader( CUtlBuffer &buf, VTFFileHeader_t &header )
 			{
 				m_Swap.SwapFieldsToTargetEndian( (VTFFileHeaderV7_3_t*)buf.PeekGet() );
 			}
-			else if ( baseHeader.version[1] >= 4 && baseHeader.version[1] <= VTF_MINOR_VERSION )
+			else if ( baseHeader.version[1] >= 4 && baseHeader.version[1] <= VTF_MINOR_VERSION_7_6 )
 			{
 				m_Swap.SwapFieldsToTargetEndian( (VTFFileHeader_t*)buf.PeekGet() );
 			}
@@ -1049,6 +1170,7 @@ bool CVTFTexture::ReadHeader( CUtlBuffer &buf, VTFFileHeader_t &header )
 		// fall-through
 	case 4:
 	case VTF_MINOR_VERSION:
+	case VTF_MINOR_VERSION_7_6:
 		break;
 	}
 
@@ -1474,11 +1596,74 @@ bool CVTFTexture::Serialize( CUtlBuffer &buf )
 		return false;
 	}
 
+	// If VTF v7.6 AXC compression is requested, compress all mip/frame/face slices via DEFLATE
+	// and populate the AXC resource chunk before writing the header/resources.
+	CUtlBuffer compressedImageBuf;
+	bool bWriteAuxCompressed = false;
+	{
+		size_t nAxcSize = 0;
+		const uint8 *pAxc = (const uint8 *)GetResourceData( VTF_RSRC_AUX_COMPRESSION, &nAxcSize );
+		if ( pAxc && nAxcSize >= 4 )
+		{
+			uint16 nLevel = 0;
+			uint16 nMethod = 0;
+			memcpy( &nLevel, pAxc, sizeof( uint16 ) );
+			memcpy( &nMethod, pAxc + 2, sizeof( uint16 ) );
+			if ( nLevel > 0 && ( nMethod == VTF_AUX_COMPRESSION_METHOD_DEFLATE || nMethod == VTF_AUX_COMPRESSION_METHOD_DEFLATE_ALT ) )
+			{
+				int nZlibLevel = clamp( (int)nLevel, 1, 9 );
+				int nFacesToWrite = ( IsCubeMap() ) ? 6 : m_nFaceCount;
+				int nSlices = m_nMipCount * m_nFrameCount * nFacesToWrite;
+				CUtlVector<uint8> axcTable;
+				axcTable.SetCount( 4 + nSlices * sizeof( uint32 ) );
+				uint16 uLevelOut = (uint16)nZlibLevel;
+				uint16 uMethodOut = VTF_AUX_COMPRESSION_METHOD_DEFLATE;
+				memcpy( axcTable.Base(), &uLevelOut, sizeof( uint16 ) );
+				memcpy( axcTable.Base() + 2, &uMethodOut, sizeof( uint16 ) );
+				uint8 *pCompSizesOut = axcTable.Base() + 4;
+
+				CUtlMemory<unsigned char> compScratch;
+				int nSliceIdx = 0;
+				for ( int iMip = m_nMipCount; --iMip >= 0; )
+				{
+					int iMipSize = ComputeMipSize( iMip );
+					uLongf maxBound = compressBound( (uLong)iMipSize );
+					if ( compScratch.Count() < (int)maxBound )
+						compScratch.EnsureCapacity( (int)maxBound );
+
+					for ( int iFrame = 0; iFrame < m_nFrameCount; ++iFrame )
+					{
+						for ( int iFace = 0; iFace < nFacesToWrite; ++iFace )
+						{
+							unsigned char *pMipBits = ImageData( iFrame, iFace, iMip );
+							uLongf outLen = maxBound;
+							int zRes = compress2( compScratch.Base(), &outLen, pMipBits, (uLong)iMipSize, nZlibLevel );
+							if ( zRes == Z_OK && outLen > 0 && outLen < (uLongf)iMipSize )
+							{
+								uint32 uSliceLen = (uint32)outLen;
+								memcpy( pCompSizesOut + ( nSliceIdx++ ) * sizeof( uint32 ), &uSliceLen, sizeof( uint32 ) );
+								compressedImageBuf.Put( compScratch.Base(), (int)outLen );
+							}
+							else
+							{
+								uint32 uSliceLen = (uint32)iMipSize;
+								memcpy( pCompSizesOut + ( nSliceIdx++ ) * sizeof( uint32 ), &uSliceLen, sizeof( uint32 ) );
+								compressedImageBuf.Put( pMipBits, iMipSize );
+							}
+						}
+					}
+				}
+				SetResourceData( VTF_RSRC_AUX_COMPRESSION, axcTable.Base(), axcTable.Count() );
+				bWriteAuxCompressed = true;
+			}
+		}
+	}
+
 	VTFFileHeader_t header;
 	memset( &header, 0, sizeof( header ) );
 	Q_strncpy( header.fileTypeString, "VTF", 4 );
 	header.version[0] = VTF_MAJOR_VERSION;
-	header.version[1] = VTF_MINOR_VERSION;
+	header.version[1] = bWriteAuxCompressed ? VTF_MINOR_VERSION_7_6 : VTF_MINOR_VERSION;
 	header.headerSize = sizeof(VTFFileHeader_t) + m_arrResourcesInfo.Count() * sizeof( ResourceEntryInfo );
 
 	header.width = m_nWidth;
@@ -1551,7 +1736,14 @@ bool CVTFTexture::Serialize( CUtlBuffer &buf )
 	if ( ResourceEntryInfo *pRei = FindResourceEntryInfo( VTF_LEGACY_RSRC_IMAGE ) )
 	{
 		pRei->resData = buf.TellPut();
-		WriteImageData( buf );
+		if ( bWriteAuxCompressed )
+		{
+			buf.Put( compressedImageBuf.Base(), compressedImageBuf.TellPut() );
+		}
+		else
+		{
+			WriteImageData( buf );
+		}
 	}
 	else
 		return false;

@@ -140,6 +140,18 @@ protected:
 	Vector2D m_vLastLogicalDragPoint;	// Last point at which we dragged (world coords)
 	Vector2D m_vLogicalTranslation;
 	bool m_bIsLogicalTranslating;	// true while translation in logical view
+	// 3D RGB Axis Gizmo (Hammer++ style)
+	float GetGizmoScale( CCamera *pCamera, const Vector &vOrigin ) const;
+	int HitTestGizmo3D( CMapView3D *pView, const Vector2D &vPoint ) const;
+	float ComputeAxisRayParam( CMapView3D *pView, const Vector2D &vPoint, const Vector &vOrigin, const Vector &vAxis ) const;
+	void RenderGizmo3D( CRender3D *pRender );
+
+	int m_nGizmoHoverAxis;
+	int m_nGizmoDragAxis;
+	Vector m_vGizmoOrigin;
+	Vector m_vGizmoDragDelta;
+	float m_flGizmoDragStartParam;
+
 	bool m_bLButtonDown;
 	bool m_bLeftDragged;
 };

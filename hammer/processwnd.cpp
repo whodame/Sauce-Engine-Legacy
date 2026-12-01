@@ -81,6 +81,29 @@ void CProcessWnd::Clear()
 
 void CProcessWnd::Append(CString str)
 {
+	// Strip ANSI CSI escape sequences (e.g., ESC[0m) emitted by modern map compilers
+	if (str.Find('\x1B') != -1)
+	{
+		CString strClean;
+		const char *p = (const char *)str;
+		while (*p)
+		{
+			if (*p == '\x1B' && p[1] == '[')
+			{
+				p += 2;
+				while (*p && (*p < '@' || *p > '~'))
+					p++;
+				if (*p)
+					p++;
+			}
+			else
+			{
+				strClean += *p++;
+			}
+		}
+		str = strClean;
+	}
+
     m_EditText += str;
 	if (getOSVersion() >= eWinNT)
 	{

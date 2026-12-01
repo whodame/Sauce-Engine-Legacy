@@ -194,6 +194,10 @@ bool CHammerApp::PreInit( )
 		Error( "Unable to load search paths!\n" );
 	}
 
+	// Ensure PLATFORM (<root>/platform) is always mounted for VGUI schemes and
+	// model/particle browser .res layouts (e.g. resource/mdlpickerrender.res).
+	FileSystem_AddSearchPath_Platform( g_pFileSystem, initInfo.m_pDirectoryName );
+
 	// Required to run through the editor
 	g_pMaterialSystem->EnableEditorMaterials();
 

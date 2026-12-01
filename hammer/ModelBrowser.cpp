@@ -89,8 +89,11 @@ CModelBrowser::~CModelBrowser()
 
 void CModelBrowser::SetModelName( const char *pModelName )
 {
-	char pszTempModelName[255];
-	strcpy( pszTempModelName, pModelName );
+	if ( !pModelName )
+		pModelName = "";
+
+	char pszTempModelName[MAX_PATH];
+	V_strncpy( pszTempModelName, pModelName, sizeof( pszTempModelName ) );
 
 	char * pszSelectedModel = strchr( pszTempModelName, '/' );
 	if( pszSelectedModel)
@@ -228,6 +231,13 @@ BOOL CModelBrowser::PreTranslateMessage( MSG* pMsg )
 BOOL CModelBrowser::OnInitDialog()
 {
 	CDialog::OnInitDialog();
+
+	HICON hAppIcon = AfxGetApp()->LoadIcon( IDR_MAINFRAME );
+	if ( hAppIcon )
+	{
+		SetIcon( hAppIcon, TRUE );
+		SetIcon( hAppIcon, FALSE );
+	}
 
 	m_VGuiWindow.Create( NULL, _T("ModelViewer"), WS_VISIBLE|WS_CHILD, CRect(0,0,100,100), this, 1001);
 

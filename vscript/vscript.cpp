@@ -13,8 +13,29 @@
 #include "vscript_bindings_base.h"
 
 #include "tier1/tier1.h"
+#include "tier1/interface.h"
 
 IScriptVM* makeSquirrelVM();
+
+static CSysModule *g_pAngelScriptModule = nullptr;
+
+static IScriptVM* TryCreateAngelScriptVM()
+{
+	if ( !g_pAngelScriptModule )
+	{
+		g_pAngelScriptModule = Sys_LoadModule( "vscript_angelscript" );
+	}
+	if ( g_pAngelScriptModule )
+	{
+		CreateInterfaceFn pfnFactory = Sys_GetFactory( g_pAngelScriptModule );
+		if ( pfnFactory )
+		{
+			return static_cast<IScriptVM*>( pfnFactory( "VScriptAngelScriptVM001", nullptr ) );
+		}
+	}
+	DevMsg( "VScript: SL_ANGELSCRIPT requested, but optional side-by-side module 'vscript_angelscript' is not installed.\n" );
+	return nullptr;
+}
 
 int vscript_token = 0;
 
@@ -27,6 +48,10 @@ public:
 		if (language == SL_SQUIRREL)
 		{
 			pScriptVM = makeSquirrelVM();
+		}
+		else if (language == SL_ANGELSCRIPT)
+		{
+			pScriptVM = TryCreateAngelScriptVM();
 		}
 		else
 		{

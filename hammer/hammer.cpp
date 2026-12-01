@@ -1136,6 +1136,13 @@ InitReturnVal_t CHammer::HammerInternalInit()
 	if (!pMainFrame->LoadFrame(IDR_MAINFRAME))
 		return INIT_FAILED;
 
+	HICON hMainIcon = LoadIcon( IDR_MAINFRAME );
+	if ( hMainIcon )
+	{
+		pMainFrame->SetIcon( hMainIcon, TRUE );
+		pMainFrame->SetIcon( hMainIcon, FALSE );
+	}
+
 	m_pMainWnd = pMainFrame;
 
 	CSplashWnd::ShowSplashScreen(pMainFrame);
@@ -1216,6 +1223,50 @@ InitReturnVal_t CHammer::HammerInternalInit()
 			if ( AfxMessageBox( msg, MB_YESNO ) == IDYES )
 			{
 				LoadLastGoodSave();
+			}
+		}
+		else
+		{
+			// Fallback crash recovery: scan autosave directory for the newest *.vmf_autosave
+			char szAutosaveDir[MAX_PATH];
+			szAutosaveDir[0] = '\0';
+			APP()->GetDirectory( DIR_AUTOSAVE, szAutosaveDir );
+			if ( szAutosaveDir[0] != '\0' )
+			{
+				CString strDir( szAutosaveDir );
+				if ( strDir.GetLength() > 0 && strDir[strDir.GetLength() - 1] != '\\' && strDir[strDir.GetLength() - 1] != '/' )
+				{
+					strDir += "\\";
+				}
+				WIN32_FIND_DATA findData;
+				HANDLE hFind = FindFirstFile( strDir + "*.vmf_autosave", &findData );
+				if ( hFind != INVALID_HANDLE_VALUE )
+				{
+					CString strNewestFile;
+					FILETIME ftNewest = { 0, 0 };
+					do
+					{
+						if ( !( findData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY ) )
+						{
+							if ( strNewestFile.IsEmpty() || CompareFileTime( &findData.ftLastWriteTime, &ftNewest ) > 0 )
+							{
+								ftNewest = findData.ftLastWriteTime;
+								strNewestFile = strDir + findData.cFileName;
+							}
+						}
+					} while ( FindNextFile( hFind, &findData ) );
+					FindClose( hFind );
+
+					if ( !strNewestFile.IsEmpty() )
+					{
+						char msg[1024];
+						V_snprintf( msg, sizeof( msg ), "Hammer did not shut down correctly the last time it was used.\nWould you like to recover the latest autosave file?\n(%s)", (const char *)strNewestFile );
+						if ( AfxMessageBox( msg, MB_YESNO ) == IDYES )
+						{
+							OpenDocumentFile( strNewestFile );
+						}
+					}
+				}
 			}
 		}
 	}

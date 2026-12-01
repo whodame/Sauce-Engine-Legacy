@@ -31,12 +31,14 @@ def build(bld):
 		'../public',
 		'../public/tier0',
 		'../public/tier1',
-		'../common'
+		'../common',
 	]
+	if bld.env.DEST_OS == 'win32':
+		includes += ['../thirdparty/zlib']
 
 	defines = []
 
-	libs = []
+	libs = ['ZLIB']
 
 	bld.stlib(
 		source   = source,

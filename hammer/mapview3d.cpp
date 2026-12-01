@@ -1701,6 +1701,44 @@ BOOL CMapView3D::OnMouseWheel(UINT nFlags, short zDelta, CPoint point)
 		}
 	}
 
+	// Strata Hammer UX: Shift + MouseWheel scales selected model entities (modelscale/uniformscale)
+	CMapDoc *pDoc = GetMapDoc();
+	if ( ( nFlags & MK_SHIFT ) && pDoc )
+	{
+		const CMapObjectList *pSelection = pDoc->GetSelection()->GetList();
+		if ( pSelection && pSelection->Count() > 0 )
+		{
+			bool bScaledAny = false;
+			float flStep = ( zDelta > 0 ) ? 0.1f : -0.1f;
+			for ( int i = 0; i < pSelection->Count(); i++ )
+			{
+				CMapEntity *pEnt = dynamic_cast<CMapEntity *>( pSelection->Element( i ) );
+				if ( !pEnt || pEnt->IsClass( "worldspawn" ) )
+					continue;
+				const char *pszScaleKey = pEnt->GetKeyValue( "uniformscale" ) ? "uniformscale" :
+										  pEnt->GetKeyValue( "modelscale" ) ? "modelscale" :
+										  ( pEnt->GetKeyValue( "model" ) && V_stristr( pEnt->GetKeyValue( "model" ), ".mdl" ) ) ? "modelscale" : NULL;
+				if ( pszScaleKey )
+				{
+					const char *pszCur = pEnt->GetKeyValue( pszScaleKey );
+					float flCur = ( pszCur && pszCur[0] ) ? (float)atof( pszCur ) : 1.0f;
+					float flNext = clamp( flCur + flStep, 0.05f, 16.0f );
+					char szVal[32];
+					V_snprintf( szVal, sizeof( szVal ), "%.2f", flNext );
+					pEnt->SetKeyValue( pszScaleKey, szVal );
+					pEnt->CalcBounds( TRUE );
+					bScaledAny = true;
+				}
+			}
+			if ( bScaledAny )
+			{
+				pDoc->SetModifiedFlag();
+				pDoc->UpdateAllViews( MAPVIEW_UPDATE_OBJECTS );
+				return TRUE;
+			}
+		}
+	}
+
 	m_pCamera->MoveForward(zDelta / 2);
 	
 	//

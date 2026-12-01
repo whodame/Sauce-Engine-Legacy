@@ -241,6 +241,16 @@ bool RunCommands(CCommandArray& Commands, LPCTSTR pszOrigDocName)
 		FixGameVars(cmd.szRun, szNewRun, TRUE);
 		FixGameVars(cmd.szParms, szNewParms, TRUE);
 
+		// Sanitize accidental CR/LF characters in Expert Compile command/parameters
+		for (char *q = szNewRun; *q; ++q)
+		{
+			if (*q == '\r' || *q == '\n') *q = ' ';
+		}
+		for (char *q = szNewParms; *q; ++q)
+		{
+			if (*q == '\r' || *q == '\n') *q = ' ';
+		}
+
 		CString strTmp;
 		strTmp.Format("\r\n"
 			"** Executing...\r\n"

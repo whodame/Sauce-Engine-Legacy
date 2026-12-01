@@ -794,7 +794,9 @@ LPCTSTR CMapSolid::GetTexture(int iFace)
 int CMapSolid::CreateFromPlanes( DWORD dwFlags )
 {
 	int i, j, k;
-    BOOL useplane[MAPSOLID_MAX_FACES];
+	int nFaces = GetFaceCount();
+	CUtlVector<BOOL> useplane;
+	useplane.SetCount(nFaces);
 
 	m_Render2DBox.SetBounds(Vector(COORD_NOTINIT, COORD_NOTINIT, COORD_NOTINIT), 
 							Vector(-COORD_NOTINIT, -COORD_NOTINIT, -COORD_NOTINIT));
@@ -804,8 +806,6 @@ int CMapSolid::CreateFromPlanes( DWORD dwFlags )
 	//
 	// Free all points from all faces and assign parentage.
 	//
-	int nFaces = GetFaceCount();
-
 	for (i = 0; i < nFaces; i++)
 	{
 		CMapFace *pFace = GetFace(i);
@@ -964,8 +964,7 @@ int CMapSolid::CreateFromPlanes( DWORD dwFlags )
 			if ((!useplane[nFace]) || (pFace->GetPointCount() == 0))
 			{
 				DeleteFace(nFace);
-
-				memcpy(useplane + nFace, useplane + nFace + 1, MAPSOLID_MAX_FACES - (nFace + 1));
+				useplane.Remove(nFace);
 			}
 		}
 	}
@@ -1089,10 +1088,50 @@ ChunkFileResult_t CMapSolid::LoadVMF(CChunkFile *pFile, bool &bValid)
 
 	if (eResult == ChunkFile_Ok)
 	{
-		//
-		// Create the solid using the planes that were read from the MAP file.
-		//
-		if (CreateFromPlanes())
+		// Prefer exact Hammer++ vertices_plus data when every face provides it (zero vertex drift).
+		bool bBuiltFromVerticesPlus = false;
+		int nLoadedFaces = GetFaceCount();
+		if (nLoadedFaces >= 4)
+		{
+			bool bAllHaveVerts = true;
+			for (int i = 0; i < nLoadedFaces; i++)
+			{
+				if (GetFace(i)->m_LoadedVerticesPlus.Count() < 3)
+				{
+					bAllHaveVerts = false;
+					break;
+				}
+			}
+
+			if (bAllHaveVerts)
+			{
+				bool bAllValid = true;
+				m_bValid = TRUE;
+				for (int i = 0; i < nLoadedFaces; i++)
+				{
+					CMapFace *pFace = GetFace(i);
+					pFace->SetParent(this);
+					pFace->SetRenderColor(r, g, b);
+					pFace->CreateFace(pFace->m_LoadedVerticesPlus.Base(), pFace->m_LoadedVerticesPlus.Count());
+					pFace->CalcPlaneFromFacePoints();
+					pFace->CalcTextureCoords();
+					if (!pFace->CheckFace())
+					{
+						bAllValid = false;
+						break;
+					}
+				}
+				bBuiltFromVerticesPlus = bAllValid;
+			}
+		}
+
+		for (int i = 0; i < nLoadedFaces; i++)
+		{
+			GetFace(i)->m_LoadedVerticesPlus.Purge();
+		}
+
+		// Fall back to standard 3-plane reconstruction for stock VMF files or invalid vertex sets.
+		if (bBuiltFromVerticesPlus || CreateFromPlanes())
 		{
 			bValid = true;
 			CalcBounds();

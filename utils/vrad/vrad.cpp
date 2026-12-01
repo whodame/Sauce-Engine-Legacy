@@ -89,6 +89,10 @@ float g_SunAngularExtent=0.0;
 float g_flSkySampleScale = 1.0;
 
 bool g_bLargeDispSampleRadius = false;
+float g_flAOScale = 0.0f;
+int g_nAOSamples = 16;
+float g_flAODist = 64.0f;
+float g_flCullLightsThreshold = 0.0f;
 
 bool g_bOnlyStaticProps = false;
 bool g_bShowStaticPropNormals = false;
@@ -177,7 +181,7 @@ typedef struct
 	char	*filename;
 } texlight_t;
 
-#define	MAX_TEXLIGHTS	128
+#define	MAX_TEXLIGHTS	2048
 
 texlight_t	texlights[MAX_TEXLIGHTS];
 int			num_texlights;
@@ -2420,6 +2424,52 @@ int ParseCommandLine( int argc, char **argv, bool *onlydetail )
 		{
 			g_bLargeDispSampleRadius = true;
 		}
+		else if ( !Q_stricmp( argv[i], "-aoscale" ) )
+		{
+			if ( ++i < argc )
+			{
+				g_flAOScale = clamp( (float)atof( argv[i] ), 0.0f, 1.0f );
+			}
+			else
+			{
+				Warning( "Error: expected a value (0.0..1.0) after '-aoscale'\n" );
+				return -1;
+			}
+		}
+		else if ( !Q_stricmp( argv[i], "-aosamples" ) )
+		{
+			if ( ++i < argc )
+			{
+				g_nAOSamples = clamp( atoi( argv[i] ), 4, 256 );
+			}
+			else
+			{
+				Warning( "Error: expected a sample count after '-aosamples'\n" );
+				return -1;
+			}
+		}
+		else if ( !Q_stricmp( argv[i], "-aodist" ) )
+		{
+			if ( ++i < argc )
+			{
+				g_flAODist = max( 4.0f, (float)atof( argv[i] ) );
+			}
+			else
+			{
+				Warning( "Error: expected a distance after '-aodist'\n" );
+				return -1;
+			}
+		}
+		else if ( !Q_stricmp( argv[i], "-culllights" ) )
+		{
+			g_flCullLightsThreshold = 0.5f;
+			if ( i + 1 < argc && argv[i + 1][0] != '-' && isdigit( (unsigned char)argv[i + 1][0] ) )
+			{
+				++i;
+				float flVal = (float)atof( argv[i] );
+				g_flCullLightsThreshold = ( flVal > 0.0f ) ? flVal : 0.0f;
+			}
+		}
 		else if (!Q_stricmp( argv[i], "-dumppropmaps"))
 		{
 			g_bDumpPropLightmaps = true;
@@ -2885,6 +2935,10 @@ void PrintUsage( int argc, char **argv )
 		"  -textureshadows : Allows texture alpha channels to block light - rays intersecting alpha surfaces will sample the texture\n"
 		"  -noskyboxrecurse : Turn off recursion into 3d skybox (skybox shadows on world)\n"
 		"  -nossprops      : Globally disable self-shadowing on static props\n"
+		"  -aoscale <0..1> : Enable baked lightmapped ambient occlusion (default 0 = off)\n"
+		"  -aosamples <n>  : Number of hemisphere rays per luxel for AO (default 16)\n"
+		"  -aodist <units> : Maximum ray distance for lightmapped AO (default 64)\n"
+		"  -culllights [t] : Skip shadow rays for distant lights below contribution threshold (default 0.5)\n"
 		"\n"
 #if 1 // Disabled for the initial SDK release with VMPI so we can get feedback from selected users.
 		);

@@ -20,6 +20,8 @@
 #include "ObjectProperties.h"
 #include "Options.h"
 #include "Render2D.h"
+#include "Material.h"
+#include "materialsystem/imesh.h"
 #include "ToolSelection.h"
 #include "StatusBarIDs.h"
 #include "ToolManager.h"
@@ -54,7 +56,12 @@ Selection3D::Selection3D(void)
 	m_bBoxSelection = false;
 		
 	m_bEyedropper = false;
-	m_b3DEditMode = false;
+	m_b3DEditMode = true;
+	m_nGizmoHoverAxis = -1;
+	m_nGizmoDragAxis = -1;
+	m_vGizmoOrigin.Init();
+	m_vGizmoDragDelta.Init();
+	m_flGizmoDragStartParam = 0.0f;
 	m_bSelected = false;
 	m_bLButtonDown = false;
 	m_bLeftDragged = false;
@@ -449,6 +456,160 @@ void Selection3D::RenderToolLogical( CRender2D *pRender )
 }
 
 	
+static const Vector s_vGizmoAxes[3] = { Vector( 1, 0, 0 ), Vector( 0, 1, 0 ), Vector( 0, 0, 1 ) };
+
+float Selection3D::GetGizmoScale( CCamera *pCamera, const Vector &vOrigin ) const
+{
+	if ( !pCamera )
+		return 48.0f;
+	Vector vCamPos;
+	pCamera->GetViewPoint( vCamPos );
+	float flDist = ( vOrigin - vCamPos ).Length();
+	return clamp( flDist * 0.14f, 16.0f, 512.0f );
+}
+
+int Selection3D::HitTestGizmo3D( CMapView3D *pView, const Vector2D &vPoint ) const
+{
+	if ( !pView || !m_b3DEditMode || m_pSelection->IsEmpty() )
+		return -1;
+
+	Vector vCenter = ( bmins + bmaxs ) * 0.5f;
+	float flLen = GetGizmoScale( pView->GetCamera(), vCenter );
+
+	Vector2D ptOrigin;
+	pView->WorldToClient( ptOrigin, vCenter );
+
+	int nBestAxis = -1;
+	float flBestDistSq = 100.0f; // 10 px hit radius
+	for ( int i = 0; i < 3; i++ )
+	{
+		Vector2D ptTip;
+		pView->WorldToClient( ptTip, vCenter + s_vGizmoAxes[i] * flLen );
+		Vector2D seg = ptTip - ptOrigin;
+		float segLenSq = seg.LengthSqr();
+		if ( segLenSq < 4.0f )
+			continue;
+
+		float t = clamp( DotProduct2D( vPoint - ptOrigin, seg ) / segLenSq, 0.12f, 1.05f );
+		Vector2D closest = ptOrigin + seg * t;
+		float distSq = ( vPoint - closest ).LengthSqr();
+		if ( distSq < flBestDistSq )
+		{
+			flBestDistSq = distSq;
+			nBestAxis = i;
+		}
+	}
+	return nBestAxis;
+}
+
+float Selection3D::ComputeAxisRayParam( CMapView3D *pView, const Vector2D &vPoint, const Vector &vOrigin, const Vector &vAxis ) const
+{
+	Vector vRayStart, vRayEnd;
+	pView->BuildRay( vPoint, vRayStart, vRayEnd );
+	Vector vRayDir = vRayEnd - vRayStart;
+	float flRayLen = vRayDir.NormalizeInPlace();
+	if ( flRayLen < 1e-4f )
+		return 0.0f;
+
+	float b = DotProduct( vRayDir, vAxis );
+	float denom = 1.0f - b * b;
+	if ( fabsf( denom ) < 1e-4f )
+		return 0.0f;
+
+	Vector w0 = vRayStart - vOrigin;
+	float d = DotProduct( vRayDir, w0 );
+	float e = DotProduct( vAxis, w0 );
+	return ( e - b * d ) / denom;
+}
+
+void Selection3D::RenderGizmo3D( CRender3D *pRender )
+{
+	if ( !pRender || !m_b3DEditMode || m_pSelection->IsEmpty() || IsBoxSelecting() )
+		return;
+
+	Vector vCenter = ( m_nGizmoDragAxis >= 0 ) ? ( m_vGizmoOrigin + m_vGizmoDragDelta ) : ( ( bmins + bmaxs ) * 0.5f );
+	float flLen = GetGizmoScale( pRender->GetCamera(), vCenter );
+	float flHeadLen = flLen * 0.22f;
+	float flHeadRad = flLen * 0.065f;
+
+	static const unsigned char s_AxisColors[3][3] = {
+		{ 235, 64, 52 },   // X = Red
+		{ 72, 220, 72 },   // Y = Green
+		{ 64, 148, 255 }   // Z = Blue
+	};
+
+	pRender->PushRenderMode( RENDER_MODE_FLAT_NOZ );
+	CMatRenderContextPtr pRenderContext( MaterialSystemInterface() );
+
+	// Draw axis shafts
+	{
+		IMesh *pMesh = pRenderContext->GetDynamicMesh();
+		CMeshBuilder mb;
+		mb.Begin( pMesh, MATERIAL_LINES, 3 );
+		for ( int i = 0; i < 3; i++ )
+		{
+			bool bActive = ( m_nGizmoDragAxis == i ) || ( m_nGizmoDragAxis < 0 && m_nGizmoHoverAxis == i );
+			unsigned char cr = bActive ? 255 : s_AxisColors[i][0];
+			unsigned char cg = bActive ? 235 : s_AxisColors[i][1];
+			unsigned char cb = bActive ? 40  : s_AxisColors[i][2];
+			Vector vTip = vCenter + s_vGizmoAxes[i] * flLen;
+
+			mb.Position3fv( vCenter.Base() );
+			mb.Color4ub( cr, cg, cb, 255 );
+			mb.AdvanceVertex();
+
+			mb.Position3fv( vTip.Base() );
+			mb.Color4ub( cr, cg, cb, 255 );
+			mb.AdvanceVertex();
+		}
+		mb.End();
+		pMesh->Draw();
+	}
+
+	// Draw solid 4-sided pyramid arrowheads
+	for ( int i = 0; i < 3; i++ )
+	{
+		bool bActive = ( m_nGizmoDragAxis == i ) || ( m_nGizmoDragAxis < 0 && m_nGizmoHoverAxis == i );
+		unsigned char cr = bActive ? 255 : s_AxisColors[i][0];
+		unsigned char cg = bActive ? 235 : s_AxisColors[i][1];
+		unsigned char cb = bActive ? 40  : s_AxisColors[i][2];
+
+		const Vector &vAxis = s_vGizmoAxes[i];
+		const Vector &vU = s_vGizmoAxes[( i + 1 ) % 3];
+		const Vector &vV = s_vGizmoAxes[( i + 2 ) % 3];
+		Vector vBase = vCenter + vAxis * ( flLen - flHeadLen );
+		Vector vTip = vCenter + vAxis * flLen;
+		Vector corners[4] = {
+			vBase + vU * flHeadRad,
+			vBase + vV * flHeadRad,
+			vBase - vU * flHeadRad,
+			vBase - vV * flHeadRad
+		};
+
+		IMesh *pMesh = pRenderContext->GetDynamicMesh();
+		CMeshBuilder mb;
+		mb.Begin( pMesh, MATERIAL_TRIANGLES, 4 );
+		for ( int f = 0; f < 4; f++ )
+		{
+			mb.Position3fv( vTip.Base() );
+			mb.Color4ub( cr, cg, cb, 255 );
+			mb.AdvanceVertex();
+
+			mb.Position3fv( corners[f].Base() );
+			mb.Color4ub( cr, cg, cb, 255 );
+			mb.AdvanceVertex();
+
+			mb.Position3fv( corners[( f + 1 ) % 4].Base() );
+			mb.Color4ub( cr, cg, cb, 255 );
+			mb.AdvanceVertex();
+		}
+		mb.End();
+		pMesh->Draw();
+	}
+
+	pRender->PopRenderMode();
+}
+
 //-----------------------------------------------------------------------------
 // Purpose: Renders a selection gizmo at our bounds center.
 // Input  : pRender - 
@@ -471,7 +632,22 @@ void Selection3D::RenderTool3D(CRender3D *pRender)
 		}
 		return;
 	}
-
+	else if ( m_nGizmoDragAxis >= 0 && !m_pSelection->IsEmpty() )
+	{
+		COLORREF clr = Options.colors.clrSelection;
+		pRender->SetDrawColor( GetRValue(clr), GetGValue(clr), GetBValue(clr) );
+		VMatrix matrix;
+		matrix.Identity();
+		matrix.SetTranslation( m_vGizmoDragDelta );
+		pRender->BeginLocalTransfrom( matrix );
+		for ( int i = 0; i < pSelList->Count(); i++ )
+		{
+			CMapClass *pobj = pSelList->Element( i );
+			DrawObject( pobj, pRender );
+			pobj->EnumChildren( (ENUMMAPCHILDRENPROC)DrawObject, (DWORD_PTR)pRender );
+		}
+		pRender->EndLocalTransfrom();
+	}
 	else if ( !m_pSelection->IsEmpty() && IsTranslating() && !IsBoxSelecting() )
 	{
 		//
@@ -507,6 +683,7 @@ void Selection3D::RenderTool3D(CRender3D *pRender)
 	if ( m_b3DEditMode )
 	{
 		Box3D::RenderTool3D(pRender);
+		RenderGizmo3D(pRender);
 	}
 }
 
@@ -1478,15 +1655,15 @@ bool Selection3D::OnKeyDown3D(CMapView3D *pView, UINT nChar, UINT nRepCnt, UINT 
 			return true;
 		}
 		*/
-#ifndef SDK_BUILD
 		case 'x':
 		case 'X':
 		{
 			m_b3DEditMode = !m_b3DEditMode;
+			m_nGizmoHoverAxis = -1;
+			m_nGizmoDragAxis = -1;
 			pView->UpdateView( MAPVIEW_UPDATE_TOOL );
 			return true;
 		}
-#endif
 
 		case VK_DELETE:
 		{
@@ -1759,6 +1936,23 @@ bool Selection3D::OnLMouseDown3D(CMapView3D *pView, UINT nFlags, const Vector2D 
 		return true;
 	}
 
+	// Check 3D RGB Axis Gizmo hit first before box/object picking
+	if ( m_b3DEditMode && !(nFlags & MK_CONTROL) && m_pSelection->IsEditable() && !m_pSelection->IsEmpty() )
+	{
+		int nAxis = HitTestGizmo3D( pView, vPoint );
+		if ( nAxis >= 0 )
+		{
+			m_nGizmoDragAxis = nAxis;
+			m_nGizmoHoverAxis = nAxis;
+			m_vGizmoOrigin = ( bmins + bmaxs ) * 0.5f;
+			m_vGizmoDragDelta.Init();
+			m_flGizmoDragStartParam = ComputeAxisRayParam( pView, vPoint, m_vGizmoOrigin, s_vGizmoAxes[nAxis] );
+			m_pSelection->SetSelectionState( SELECT_MODIFY );
+			pView->SetCursor( vgui::dc_sizeall );
+			return true;
+		}
+	}
+
 	if (nFlags & MK_CONTROL)
 	{
 		m_bSelected = pView->SelectAt(vPoint, false, false);;
@@ -1817,6 +2011,40 @@ bool Selection3D::OnLMouseUp3D(CMapView3D *pView, UINT nFlags, const Vector2D &v
 
 	bool	IsEditable = m_pSelection->IsEditable();
 
+	if ( m_nGizmoDragAxis >= 0 )
+	{
+		const CMapObjectList *pSelList = m_pSelection->GetList();
+		if ( m_vGizmoDragDelta.LengthSqr() > 0.0001f && pSelList->Count() > 0 )
+		{
+			if ( bShift )
+			{
+				GetHistory()->MarkUndoPosition( pSelList, "3D Gizmo Clone" );
+				m_pDocument->CloneObjects( *pSelList );
+				GetHistory()->KeepNew( pSelList );
+			}
+			else
+			{
+				GetHistory()->MarkUndoPosition( pSelList, "3D Gizmo Move" );
+				GetHistory()->Keep( pSelList );
+			}
+
+			for ( int i = 0; i < pSelList->Count(); i++ )
+			{
+				pSelList->Element( i )->TransMove( m_vGizmoDragDelta );
+			}
+			m_pDocument->SetModifiedFlag();
+			NotifyDuplicates( pSelList );
+		}
+
+		m_nGizmoDragAxis = -1;
+		m_vGizmoDragDelta.Init();
+		m_pSelection->SetSelectionState( SELECT_NORMAL );
+		UpdateSelectionBounds();
+		m_pDocument->UpdateAllViews( MAPVIEW_UPDATE_OBJECTS );
+		m_pDocument->UpdateStatusbar();
+		return true;
+	}
+
 	if ( IsTranslating() )
 	{
 		// selecting stuff in box
@@ -1869,6 +2097,26 @@ bool Selection3D::OnMouseMove3D(CMapView3D *pView, UINT nFlags, const Vector2D &
 
 	vgui::HCursor hCursor = vgui::dc_arrow;
 
+	if ( m_nGizmoDragAxis >= 0 )
+	{
+		const Vector &vAxis = s_vGizmoAxes[m_nGizmoDragAxis];
+		float flCurParam = ComputeAxisRayParam( pView, vPoint, m_vGizmoOrigin, vAxis );
+		float flDelta = flCurParam - m_flGizmoDragStartParam;
+		bool bAlt = ( ( GetKeyState( VK_MENU ) & 0x8000 ) != 0 );
+		if ( m_pDocument->IsSnapEnabled() && !bAlt )
+		{
+			int nGrid = m_pDocument->GetGridSpacing();
+			if ( nGrid > 0 )
+			{
+				flDelta = floorf( ( flDelta / (float)nGrid ) + 0.5f ) * (float)nGrid;
+			}
+		}
+		m_vGizmoDragDelta = vAxis * flDelta;
+		m_pDocument->UpdateAllViews( MAPVIEW_UPDATE_TOOL );
+		pView->SetCursor( vgui::dc_sizeall );
+		return true;
+	}
+
 	if ( m_bEyedropper )
 	{
 		SetEyedropperCursor();
@@ -1905,11 +2153,24 @@ bool Selection3D::OnMouseMove3D(CMapView3D *pView, UINT nFlags, const Vector2D &
 	}
 	else if ( IsEditable && m_b3DEditMode && !IsEmpty() )
 	{
-		UpdateHandleState();
-
-		if ( HitTest(pView, vPoint, true) )
+		int nNewHover = HitTestGizmo3D( pView, vPoint );
+		if ( nNewHover != m_nGizmoHoverAxis )
 		{
-			hCursor = UpdateCursor( pView, m_LastHitTestHandle, m_TranslateMode );
+			m_nGizmoHoverAxis = nNewHover;
+			pView->UpdateView( MAPVIEW_UPDATE_TOOL );
+		}
+		if ( m_nGizmoHoverAxis >= 0 )
+		{
+			hCursor = vgui::dc_sizeall;
+		}
+		else
+		{
+			UpdateHandleState();
+
+			if ( HitTest(pView, vPoint, true) )
+			{
+				hCursor = UpdateCursor( pView, m_LastHitTestHandle, m_TranslateMode );
+			}
 		}
 	}
 

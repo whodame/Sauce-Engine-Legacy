@@ -197,6 +197,11 @@ CRender3D::CRender3D(void) :
 	{
 		m_pVertexColor[i] = 0;
 	}
+	m_szCachedSkyName[0] = '\0';
+	for (int i = 0; i < 6; ++i)
+	{
+		m_pSkyMaterials[i] = NULL;
+	}
 	m_bLightingPreview = false;
 
 	m_TranslucentRenderObjects.SetLessFunc( TranslucentObjectsLessFunc );
@@ -808,7 +813,7 @@ bool CompareLightPreview_Lights(CLightPreview_Light const &a, CLightPreview_Ligh
 	return (a.m_flDistanceToEye > b.m_flDistanceToEye);
 }
 
-#define MAX_PREVIEW_LIGHTS 10								// max # of lights to process.
+#define MAX_PREVIEW_LIGHTS 64								// max # of lights to process.
 
 
 void CRender3D::SendShadowTriangles( void )
@@ -1562,6 +1567,257 @@ void CRender3D::RenderWorldAxes()
 
 
 //-----------------------------------------------------------------------------
+// Purpose: Renders the map's 2D skybox (worldspawn "skyname") around the camera.
+//-----------------------------------------------------------------------------
+void CRender3D::Render2DSkybox( CMapWorld *pWorld )
+{
+	if ( IsPicking() || !pWorld )
+		return;
+
+	if ( ( m_eCurrentRenderMode != RENDER_MODE_TEXTURED ) &&
+		 ( m_eCurrentRenderMode != RENDER_MODE_TEXTURED_SHADED ) &&
+		 ( m_eCurrentRenderMode != RENDER_MODE_SMOOTHING_GROUP ) )
+		return;
+
+	const char *pszSkyName = pWorld->GetKeyValue( "skyname" );
+	if ( !pszSkyName || !pszSkyName[0] )
+		pszSkyName = "sky_day01_01";
+
+	if ( Q_stricmp( pszSkyName, m_szCachedSkyName ) != 0 )
+	{
+		Q_strncpy( m_szCachedSkyName, pszSkyName, sizeof( m_szCachedSkyName ) );
+		static const char *s_SkySuffix[6] = { "rt", "bk", "lf", "ft", "up", "dn" };
+		char szMatName[MAX_PATH];
+		for ( int i = 0; i < 6; ++i )
+		{
+			Q_snprintf( szMatName, sizeof( szMatName ), "skybox/%s%s", m_szCachedSkyName, s_SkySuffix[i] );
+			IMaterial *pMat = materials->FindMaterial( szMatName, TEXTURE_GROUP_SKYBOX, false );
+			m_pSkyMaterials[i] = ( pMat && !pMat->IsErrorMaterial() ) ? pMat : NULL;
+		}
+	}
+
+	bool bAnyLoaded = false;
+	for ( int i = 0; i < 6; ++i )
+	{
+		if ( m_pSkyMaterials[i] )
+		{
+			bAnyLoaded = true;
+			break;
+		}
+	}
+	if ( !bAnyLoaded )
+		return;
+
+	static const int s_SkyTexOrder[6] = { 0, 2, 1, 3, 4, 5 };
+	static const int s_StToVec[6][3] =
+	{
+		{  3, -1,  2 },
+		{ -3,  1,  2 },
+		{  1,  3,  2 },
+		{ -1, -3,  2 },
+		{ -2, -1,  3 },
+		{  2, -1, -3 }
+	};
+
+	Vector vEye;
+	GetCamera()->GetViewPoint( vEye );
+	const float flHalf = 128.0f;
+
+	CMatRenderContextPtr pRenderContext( MaterialSystemInterface() );
+	pRenderContext->FogMode( MATERIAL_FOG_NONE );
+
+	static const float s_Corners[4][2] =
+	{
+		{ -1.0f, -1.0f },
+		{ -1.0f,  1.0f },
+		{  1.0f,  1.0f },
+		{  1.0f, -1.0f }
+	};
+
+	for ( int axis = 0; axis < 6; ++axis )
+	{
+		IMaterial *pMat = m_pSkyMaterials[s_SkyTexOrder[axis]];
+		if ( !pMat )
+			continue;
+
+		pRenderContext->Bind( pMat );
+		IMesh *pMesh = pRenderContext->GetDynamicMesh();
+		CMeshBuilder meshBuilder;
+		meshBuilder.Begin( pMesh, MATERIAL_QUADS, 1 );
+		if ( meshBuilder.BaseVertexData() == NULL )
+			continue;
+
+		for ( int c = 0; c < 4; ++c )
+		{
+			float s = s_Corners[c][0];
+			float t = s_Corners[c][1];
+			float b[3] = { s * flHalf, t * flHalf, flHalf };
+			Vector vPos;
+			for ( int j = 0; j < 3; ++j )
+			{
+				int k = s_StToVec[axis][j];
+				vPos[j] = ( ( k < 0 ) ? -b[-k - 1] : b[k - 1] ) + vEye[j];
+			}
+
+			float u = clamp( ( s + 1.0f ) * 0.5f, 1.0f / 512.0f, 511.0f / 512.0f );
+			float v = 1.0f - clamp( ( t + 1.0f ) * 0.5f, 1.0f / 512.0f, 511.0f / 512.0f );
+
+			meshBuilder.Position3fv( vPos.Base() );
+			meshBuilder.TexCoord2f( 0, u, v );
+			meshBuilder.Color4ub( 255, 255, 255, 255 );
+			meshBuilder.AdvanceVertex();
+		}
+
+		meshBuilder.End();
+		pMesh->Draw();
+	}
+
+	// Clear depth so world geometry always renders in front of the skybox
+	pRenderContext->ClearBuffers( false, true, false );
+}
+
+
+//-----------------------------------------------------------------------------
+// Purpose: Renders a subtle 3D reference grid on the Z=0 ground plane.
+//-----------------------------------------------------------------------------
+void CRender3D::Render3DGrid( CMapDoc *pDoc )
+{
+	if ( IsPicking() || !pDoc || !pDoc->m_bShowGrid )
+		return;
+
+	if ( ( m_eCurrentRenderMode == RENDER_MODE_LIGHT_PREVIEW2 ) ||
+		 ( m_eCurrentRenderMode == RENDER_MODE_LIGHT_PREVIEW_RAYTRACED ) )
+		return;
+
+	float flStep = (float)pDoc->GetGridSpacing();
+	if ( flStep < 1.0f )
+		flStep = 16.0f;
+	while ( flStep < 16.0f )
+		flStep *= 2.0f;
+
+	Vector vEye;
+	GetCamera()->GetViewPoint( vEye );
+	int nCenterX = (int)floorf( vEye.x / flStep + 0.5f );
+	int nCenterY = (int)floorf( vEye.y / flStep + 0.5f );
+
+	const int kHalfCells = 24;
+	const int kLineCount = ( kHalfCells * 2 + 1 ) * 2;
+	float flMinX = ( nCenterX - kHalfCells ) * flStep;
+	float flMaxX = ( nCenterX + kHalfCells ) * flStep;
+	float flMinY = ( nCenterY - kHalfCells ) * flStep;
+	float flMaxY = ( nCenterY + kHalfCells ) * flStep;
+
+	PushRenderMode( RENDER_MODE_WIREFRAME );
+
+	CMatRenderContextPtr pRenderContext( MaterialSystemInterface() );
+	IMesh *pMesh = pRenderContext->GetDynamicMesh();
+	CMeshBuilder meshBuilder;
+	meshBuilder.Begin( pMesh, MATERIAL_LINES, kLineCount );
+
+	for ( int i = -kHalfCells; i <= kHalfCells; ++i )
+	{
+		int gx = nCenterX + i;
+		float x = gx * flStep;
+		unsigned char r = 56, g = 56, b = 56;
+		if ( gx == 0 ) { r = 48; g = 140; b = 48; }
+		else if ( ( gx % 8 ) == 0 ) { r = 88; g = 88; b = 88; }
+
+		meshBuilder.Color3ub( r, g, b );
+		meshBuilder.Position3f( x, flMinY, 0.0f );
+		meshBuilder.AdvanceVertex();
+
+		meshBuilder.Color3ub( r, g, b );
+		meshBuilder.Position3f( x, flMaxY, 0.0f );
+		meshBuilder.AdvanceVertex();
+	}
+
+	for ( int j = -kHalfCells; j <= kHalfCells; ++j )
+	{
+		int gy = nCenterY + j;
+		float y = gy * flStep;
+		unsigned char r = 56, g = 56, b = 56;
+		if ( gy == 0 ) { r = 140; g = 48; b = 48; }
+		else if ( ( gy % 8 ) == 0 ) { r = 88; g = 88; b = 88; }
+
+		meshBuilder.Color3ub( r, g, b );
+		meshBuilder.Position3f( flMinX, y, 0.0f );
+		meshBuilder.AdvanceVertex();
+
+		meshBuilder.Color3ub( r, g, b );
+		meshBuilder.Position3f( flMaxX, y, 0.0f );
+		meshBuilder.AdvanceVertex();
+	}
+
+	meshBuilder.End();
+	pMesh->Draw();
+
+	PopRenderMode();
+}
+
+
+//-----------------------------------------------------------------------------
+// Purpose: Applies live editor fog from the first enabled env_fog_controller.
+//-----------------------------------------------------------------------------
+void CRender3D::ApplyEditorFog( CMapWorld *pWorld )
+{
+	CMatRenderContextPtr pRenderContext( MaterialSystemInterface() );
+	pRenderContext->FogMode( MATERIAL_FOG_NONE );
+
+	if ( IsPicking() || !pWorld )
+		return;
+
+	if ( ( m_eCurrentRenderMode != RENDER_MODE_TEXTURED ) &&
+		 ( m_eCurrentRenderMode != RENDER_MODE_TEXTURED_SHADED ) )
+		return;
+
+	int nEntCount = pWorld->EntityList_GetCount();
+	for ( int i = 0; i < nEntCount; ++i )
+	{
+		CMapEntity *pEnt = pWorld->EntityList_GetEntity( i );
+		if ( !pEnt || !pEnt->IsVisible() )
+			continue;
+
+		const char *pszClass = pEnt->GetClassName();
+		if ( !pszClass || Q_stricmp( pszClass, "env_fog_controller" ) != 0 )
+			continue;
+
+		const char *pszEnable = pEnt->GetKeyValue( "fogenable" );
+		if ( !pszEnable || atoi( pszEnable ) == 0 )
+			continue;
+
+		int r = 128, g = 128, b = 128;
+		const char *pszColor = pEnt->GetKeyValue( "fogcolor" );
+		if ( pszColor && pszColor[0] )
+		{
+			sscanf( pszColor, "%d %d %d", &r, &g, &b );
+		}
+
+		float flStart = 500.0f;
+		float flEnd = 2000.0f;
+		float flMaxDensity = 1.0f;
+		if ( const char *pszStart = pEnt->GetKeyValue( "fogstart" ) )
+			flStart = (float)atof( pszStart );
+		if ( const char *pszEnd = pEnt->GetKeyValue( "fogend" ) )
+			flEnd = (float)atof( pszEnd );
+		if ( const char *pszDensity = pEnt->GetKeyValue( "fogmaxdensity" ) )
+			flMaxDensity = clamp( (float)atof( pszDensity ), 0.0f, 1.0f );
+
+		if ( flEnd > flStart && flMaxDensity > 0.0f )
+		{
+			pRenderContext->FogMode( MATERIAL_FOG_LINEAR );
+			pRenderContext->FogColor3ub( (unsigned char)clamp( r, 0, 255 ),
+										 (unsigned char)clamp( g, 0, 255 ),
+										 (unsigned char)clamp( b, 0, 255 ) );
+			pRenderContext->FogStart( flStart );
+			pRenderContext->FogEnd( flEnd );
+			pRenderContext->FogMaxDensity( flMaxDensity );
+		}
+		break;
+	}
+}
+
+
+//-----------------------------------------------------------------------------
 // Purpose: this will handle all translucent rendering, including local transforms for instance items
 // Input  : none
 // Output : none
@@ -1700,7 +1956,13 @@ void CRender3D::Render(void)
 		( m_eCurrentRenderMode != RENDER_MODE_LIGHT_PREVIEW2 ) &&
 		( m_eCurrentRenderMode != RENDER_MODE_LIGHT_PREVIEW_RAYTRACED )
 		)
+	{
+		Render2DSkybox( pMapWorld );
+		Render3DGrid( pDoc );
 		RenderWorldAxes();
+	}
+
+	ApplyEditorFog( pMapWorld );
 
 	//
 	// Deferred rendering lets us sort everything here by material.
@@ -1760,6 +2022,11 @@ void CRender3D::Render(void)
 
 	m_TranslucentSortRendering = false;
 	pDoc->RenderDocument( this );
+
+	{
+		CMatRenderContextPtr pRenderContext( MaterialSystemInterface() );
+		pRenderContext->FogMode( MATERIAL_FOG_NONE );
+	}
 
 	RenderTool();
 

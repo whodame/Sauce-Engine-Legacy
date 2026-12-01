@@ -378,7 +378,13 @@ protected:
 	// Serialization (chunk handlers).
 	//
 	static ChunkFileResult_t LoadDispInfoCallback(CChunkFile *pFile, CMapFace *pFace);
+	static ChunkFileResult_t LoadVerticesPlusCallback(CChunkFile *pFile, CMapFace *pFace);
+	static ChunkFileResult_t LoadVerticesPlusKeyCallback(const char *szKey, const char *szValue, CMapFace *pFace);
 	static ChunkFileResult_t LoadKeyCallback(const char *szKey, const char *szValue, LoadFace_t *pLoadFace);
+
+public:
+	CUtlVector<Vector> m_LoadedVerticesPlus; // Optional exact vertices loaded from Hammer++ vertices_plus block
+protected:
 
 	unsigned char m_uchAlpha;			// HACK: should be in CMapAtom
 

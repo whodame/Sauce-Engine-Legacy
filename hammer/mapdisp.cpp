@@ -861,13 +861,14 @@ void CMapDisp::InvertAlpha( void )
 	int nVertCount = GetSize();
 	for ( int iVert = 0; iVert < nVertCount; ++iVert )
 	{
-		float flAlpha = GetAlpha( iVert );
+		float flAlpha = clamp( GetAlpha( iVert ), 0.0f, 255.0f );
 		float flInvAlpha = 255.0f - flAlpha;
 		SetAlpha( iVert, flInvAlpha );
 	}
 
-	// Update the surface with new data.
+	// Update the surface and any overlays resting on this displacement.
 	UpdateData();
+	CheckAndUpdateOverlays( true );
 }
 
 //-----------------------------------------------------------------------------

@@ -631,6 +631,80 @@ void CloseDispLuxels()
 	}
 }
 
+//-----------------------------------------------------------------------------
+// Purpose: Computes baked lightmapped ambient occlusion [0..1] for a luxel
+//          using 4-wide SSE hemisphere raytracing against g_RtEnv.
+//-----------------------------------------------------------------------------
+static float ComputeLuxelAO( const Vector &vPos, const Vector &vNormal )
+{
+	int nSamples = ( g_nAOSamples + 3 ) & ~3;
+	if ( nSamples <= 0 || g_flAODist <= 0.0f )
+		return 1.0f;
+
+	Vector vN = vNormal;
+	if ( vN.LengthSqr() < 1e-6f )
+		return 1.0f;
+	vN.NormalizeInPlace();
+
+	// Construct orthonormal tangent basis around vN
+	Vector vUp = ( fabsf( vN.z ) < 0.9f ) ? Vector( 0.0f, 0.0f, 1.0f ) : Vector( 1.0f, 0.0f, 0.0f );
+	Vector vTangent = CrossProduct( vUp, vN );
+	vTangent.NormalizeInPlace();
+	Vector vBitangent = CrossProduct( vN, vTangent );
+
+	Vector vStart = vPos + vN * 0.5f;
+	const float kGoldenAngle = 2.39996323f;
+	const float flInvDist = 1.0f / g_flAODist;
+
+	float flOcclusion = 0.0f;
+	fltx4 tMin = ReplicateX4( 0.01f );
+	fltx4 tMax = ReplicateX4( g_flAODist );
+
+	for ( int s = 0; s < nSamples; s += 4 )
+	{
+		Vector dirs[4];
+		for ( int lane = 0; lane < 4; ++lane )
+		{
+			int idx = s + lane;
+			// Cosine-weighted Fibonacci hemisphere distribution
+			float u = ( (float)idx + 0.5f ) / (float)nSamples;
+			float r = sqrtf( max( 0.0f, 1.0f - u ) );
+			float z = sqrtf( max( 0.0f, u ) );
+			float phi = (float)idx * kGoldenAngle;
+			float x = r * cosf( phi );
+			float y = r * sinf( phi );
+
+			Vector vDir = vTangent * x + vBitangent * y + vN * z;
+			vDir.NormalizeInPlace();
+			dirs[lane] = vDir;
+		}
+
+		FourRays rays;
+		rays.origin.DuplicateVector( vStart );
+		rays.direction.LoadAndSwizzle( dirs[0], dirs[1], dirs[2], dirs[3] );
+
+		RayTracingResult rslt;
+		g_RtEnv.Trace4Rays( rays, tMin, tMax, &rslt );
+
+		for ( int lane = 0; lane < 4; ++lane )
+		{
+			if ( rslt.HitIds[lane] != -1 )
+			{
+				float flHitDist = SubFloat( rslt.HitDistance, lane );
+				if ( flHitDist >= 0.0f && flHitDist < g_flAODist )
+				{
+					float flAtten = 1.0f - ( flHitDist * flInvDist );
+					flOcclusion += flAtten;
+				}
+			}
+		}
+	}
+
+	float flUnoccluded = 1.0f - ( flOcclusion / (float)nSamples );
+	return clamp( flUnoccluded, 0.0f, 1.0f );
+}
+
+
 /*
 =============
 FinalLightFace
@@ -696,6 +770,20 @@ void FinalLightFace( int iThread, int facenum )
 	CUtlRBTree< float, int >	m_Red( 0, 256, FloatLess );
 	CUtlRBTree< float, int >	m_Green( 0, 256, FloatLess );
 	CUtlRBTree< float, int >	m_Blue( 0, 256, FloatLess );
+
+	// Precompute per-luxel baked ambient occlusion once per face when -aoscale > 0
+	CUtlVector<float> aoFactors;
+	if ( g_flAOScale > 0.0f && fl->numluxels > 0 )
+	{
+		aoFactors.SetSize( fl->numluxels );
+		const Vector &vFaceNormal = dplanes[f->planenum].normal;
+		for ( int lIdx = 0; lIdx < fl->numluxels; ++lIdx )
+		{
+			const Vector &vNorm = fl->luxelNormals ? fl->luxelNormals[lIdx] : vFaceNormal;
+			float flAO = ComputeLuxelAO( fl->luxel[lIdx], vNorm );
+			aoFactors[lIdx] = 1.0f - g_flAOScale * ( 1.0f - flAO );
+		}
+	}
 
 	for (k=0 ; k < lightstyles; k++ )
 	{
@@ -783,6 +871,15 @@ void FinalLightFace( int iThread, int facenum )
 				for( bumpSample = 0; bumpSample < bumpSampleCount; ++bumpSample )
 				{
 					lb[bumpSample].AddLight( v[bumpSample] );
+				}
+			}
+
+			if ( aoFactors.Count() == fl->numluxels )
+			{
+				float flAOMult = aoFactors[j];
+				for ( bumpSample = 0; bumpSample < bumpSampleCount; ++bumpSample )
+				{
+					lb[bumpSample].m_vecLighting *= flAOMult;
 				}
 			}
 

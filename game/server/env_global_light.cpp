@@ -62,6 +62,7 @@ private:
 };
 
 LINK_ENTITY_TO_CLASS( env_global_light, CGlobalLight );
+LINK_ENTITY_TO_CLASS( env_cascade_light, CGlobalLight );
 
 BEGIN_DATADESC( CGlobalLight )
 
@@ -96,6 +97,7 @@ BEGIN_DATADESC( CGlobalLight )
 	DEFINE_INPUTFUNC( FIELD_STRING, "SetTexture", InputSetTexture ),
 	DEFINE_INPUTFUNC( FIELD_BOOLEAN, "EnableShadows", InputSetEnableShadows ),
 	DEFINE_INPUTFUNC( FIELD_FLOAT, "SetBrightness", InputSetBrightness ),
+	DEFINE_INPUTFUNC( FIELD_FLOAT, "LightColorScale", InputSetBrightness ),
 	DEFINE_INPUTFUNC( FIELD_FLOAT, "SetColorTransitionTime", InputSetColorTransitionTime ),
 
 END_DATADESC()
@@ -178,6 +180,24 @@ bool CGlobalLight::KeyValue( const char *szKeyName, const char *szValue )
 		m_bEnabled.Set( atoi( szValue ) <= 0 );
 		return true;
 	}
+	else if ( FStrEq( szKeyName, "maxshadowdistance" ) )
+	{
+		float flDist = (float)atof( szValue );
+		if ( flDist > 64.0f )
+			m_flOrthoSize = flDist;
+		return true;
+	}
+	else if ( FStrEq( szKeyName, "shadowdirection" ) )
+	{
+		Vector vDir;
+		UTIL_StringToVector( vDir.Base(), szValue );
+		if ( vDir.LengthSqr() > 1e-4f )
+		{
+			VectorNormalize( vDir );
+			m_shadowDirection = vDir;
+		}
+		return true;
+	}
 
 	return BaseClass::KeyValue( szKeyName, szValue );
 }
@@ -206,6 +226,10 @@ void CGlobalLight::Spawn( void )
 {
 	Precache();
 	SetSolid( SOLID_NONE );
+	if ( ClassMatches( "env_cascade_light" ) )
+	{
+		m_bEnableShadows = true;
+	}
 }
 
 void CGlobalLight::InputSetAngles( inputdata_t &inputdata )

@@ -27,6 +27,7 @@ enum
 	GAMELUMP_DETAIL_PROP_LIGHTING = 'dplt',
 	GAMELUMP_STATIC_PROPS = 'sprp',
 	GAMELUMP_DETAIL_PROP_LIGHTING_HDR = 'dplh',
+	GAMELUMP_COLOR_LOOKUP = 'clvr', // Strata BSP v25 per-prop/overlay color lookup table
 };
 
 // Versions...

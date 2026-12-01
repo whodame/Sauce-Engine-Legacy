@@ -75,7 +75,7 @@ bool			g_bUpdateBones2D = true;
 // Model meshes themselves are cached to avoid redundancy. There should never be
 // more than one copy of a given studio model in memory at once.
 //-----------------------------------------------------------------------------
-ModelCache_t CStudioModelCache::m_Cache[1024];
+CUtlVector<ModelCache_t> CStudioModelCache::m_Cache;
 int CStudioModelCache::m_nItems = 0;
 
 
@@ -164,27 +164,19 @@ StudioModel *CStudioModelCache::CreateModel(const char *pszModelPath)
 //-----------------------------------------------------------------------------
 BOOL CStudioModelCache::AddModel(StudioModel *pModel, const char *pszModelPath)
 {
-	//
-	// Copy the model pointer.
-	//
-	m_Cache[m_nItems].pModel = pModel;
-
-	//
-	// Allocate space for and copy the model path.
-	//
-	m_Cache[m_nItems].pszPath = new char [strlen(pszModelPath) + 1];
-	if (m_Cache[m_nItems].pszPath != NULL)
-	{
-		strcpy(m_Cache[m_nItems].pszPath, pszModelPath);
-	}
-	else
+	char *pszCopy = new char [strlen(pszModelPath) + 1];
+	if (pszCopy == NULL)
 	{
 		return(FALSE);
 	}
+	strcpy(pszCopy, pszModelPath);
 
-	m_Cache[m_nItems].nRefCount = 1;
-
-	m_nItems++;
+	ModelCache_t entry;
+	entry.pModel = pModel;
+	entry.pszPath = pszCopy;
+	entry.nRefCount = 1;
+	m_Cache.AddToTail(entry);
+	m_nItems = m_Cache.Count();
 
 	return(TRUE);
 }
@@ -252,11 +244,8 @@ void CStudioModelCache::Release(StudioModel *pModel)
 				// Decrement the item count and copy the last element in the cache over
 				// this element.
 				//
-				m_nItems--;
-
-				m_Cache[i].pModel = m_Cache[m_nItems].pModel;
-				m_Cache[i].pszPath = m_Cache[m_nItems].pszPath;
-				m_Cache[i].nRefCount = m_Cache[m_nItems].nRefCount;
+				m_Cache.FastRemove(i);
+				m_nItems = m_Cache.Count();
 			}
 
 			break;
@@ -566,6 +555,7 @@ void StudioModel::DrawModel3D( CRender3D *pRender, float flAlpha, bool bWirefram
 	CMatRenderContextPtr pRenderContext( g_pMaterialSystem );
 
 	DrawModelInfo_t info;
+	memset( &info, 0, sizeof( info ) );
 	info.m_pStudioHdr = pStudioHdr;
 	info.m_pHardwareData = GetHardwareData();
 	info.m_Decals = STUDIORENDER_DECAL_INVALID;
@@ -631,6 +621,7 @@ void StudioModel::DrawModel2D( CRender2D *pRender, float flAlpha, bool bWireFram
 
 
 	DrawModelInfo_t info;
+	memset( &info, 0, sizeof( info ) );
 	info.m_pStudioHdr = pStudioHdr;
 	info.m_pHardwareData = GetHardwareData();
 	info.m_Decals = STUDIORENDER_DECAL_INVALID;

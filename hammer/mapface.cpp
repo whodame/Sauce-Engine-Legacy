@@ -2662,6 +2662,28 @@ ChunkFileResult_t CMapFace::LoadKeyCallback(const char *szKey, const char *szVal
 
 
 //-----------------------------------------------------------------------------
+// Purpose: Loads exact brush face vertices from a Hammer++ vertices_plus chunk.
+//-----------------------------------------------------------------------------
+ChunkFileResult_t CMapFace::LoadVerticesPlusKeyCallback(const char *szKey, const char *szValue, CMapFace *pFace)
+{
+	if (!stricmp(szKey, "v"))
+	{
+		Vector v(0, 0, 0);
+		if (sscanf(szValue, "%f %f %f", &v.x, &v.y, &v.z) == 3)
+		{
+			pFace->m_LoadedVerticesPlus.AddToTail(v);
+		}
+	}
+	return ChunkFile_Ok;
+}
+
+ChunkFileResult_t CMapFace::LoadVerticesPlusCallback(CChunkFile *pFile, CMapFace *pFace)
+{
+	pFace->m_LoadedVerticesPlus.RemoveAll();
+	return pFile->ReadChunk((KeyHandler_t)LoadVerticesPlusKeyCallback, pFace);
+}
+
+//-----------------------------------------------------------------------------
 // Purpose: Loads a face chunk from the VMF file.
 // Input  : pFile - Chunk file being loaded.
 // Output : Returns ChunkFile_Ok or an error if there was a parsing error.
@@ -2669,11 +2691,13 @@ ChunkFileResult_t CMapFace::LoadKeyCallback(const char *szKey, const char *szVal
 ChunkFileResult_t CMapFace::LoadVMF(CChunkFile *pFile)
 {
 	SignalUpdate( EVTYPE_FACE_CHANGED );
+	m_LoadedVerticesPlus.RemoveAll();
 	//
 	// Set up handlers for the subchunks that we are interested in.
 	//
 	CChunkHandlerMap Handlers;
 	Handlers.AddHandler("dispinfo", (ChunkHandler_t)LoadDispInfoCallback, this);
+	Handlers.AddHandler("vertices_plus", (ChunkHandler_t)LoadVerticesPlusCallback, this);
 
 	//
 	// Read the keys and sub-chunks.
@@ -2822,6 +2846,23 @@ ChunkFileResult_t CMapFace::SaveVMF(CChunkFile *pFile, CSaveInfo *pSaveInfo)
 	if (eResult == ChunkFile_Ok)
 	{
 		eResult = pFile->WriteKeyValueInt("smoothing_groups", m_fSmoothingGroups );
+	}
+
+	// Save exact face vertices (Hammer++ vertices_plus format) to prevent 3-plane vertex drift.
+	// Stock VBSP and Hammer safely ignore unknown subchunks inside "side".
+	if ((eResult == ChunkFile_Ok) && (Points != NULL) && (nPoints >= 3))
+	{
+		eResult = pFile->BeginChunk("vertices_plus");
+		for (int i = 0; (i < nPoints) && (eResult == ChunkFile_Ok); i++)
+		{
+			V_snprintf(szBuf, sizeof(szBuf), "%.9g %.9g %.9g",
+				(double)Points[i].x, (double)Points[i].y, (double)Points[i].z);
+			eResult = pFile->WriteKeyValue("v", szBuf);
+		}
+		if (eResult == ChunkFile_Ok)
+		{
+			eResult = pFile->EndChunk();
+		}
 	}
 
 	//

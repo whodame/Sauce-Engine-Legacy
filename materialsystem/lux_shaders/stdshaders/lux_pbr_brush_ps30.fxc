@@ -1,0 +1,143 @@
+//========= Sauce Engine — Native PBR Brush Pixel Shader (DX9 SM3.0) ========//
+//
+// STATIC: "BUMPMAPPED"		"0..1"
+// STATIC: "MRAOTEXTURE"	"0..1"
+// STATIC: "EMISSION"		"0..1"
+// STATIC: "CUBEMAP"		"0..1"
+// STATIC: "PARALLAX"		"0..1"
+//
+//===========================================================================//
+
+#define TONEMAP_SCALE_LINEAR
+#define RADIALFOG
+
+#include "lux_common_ps_fxc.h"
+#include "lux_pbr_common.h"
+
+// PBR constants (c0..c3 are free in LUX register map)
+// c0: (metalnessScale, roughnessScale, aoScale, parallaxDepth)
+// c1: (emissionTint.rgb, parallaxCenter)
+// c2: (envmapTint.rgb, envmapMipScale)
+const float4 cPBRParams			: register(REGISTER_FLOAT_000);
+const float4 cPBREmission		: register(REGISTER_FLOAT_001);
+const float4 cPBREnvMapTint		: register(REGISTER_FLOAT_002);
+
+sampler Sampler_PBRBump			: register(s1);
+sampler Sampler_PBRMRAO			: register(s2);
+sampler Sampler_PBREmission		: register(s3);
+sampler Sampler_PBREnvMap		: register(s4);
+sampler Sampler_PBRLightmap		: register(s13);
+
+struct PS_INPUT
+{
+	float4 WorldPos_ProjPosZ		: TEXCOORD0;
+	float4 TexCoords1				: TEXCOORD1;
+	float4 TexCoords2				: TEXCOORD2;
+	float4 LightmapTexCoord			: TEXCOORD3;
+	float4 LightmapTexCoord2And3	: TEXCOORD4;
+	float3 Tangent					: TANGENT;
+	float3 Binormal					: BINORMAL;
+	float3 Normal					: NORMAL;
+};
+
+// Source Radiosity Normal Map basis vectors (tangent space)
+static const float3 g_RNMBasis[3] =
+{
+	float3(  0.81649658f,  0.0f,        0.57735027f ),
+	float3( -0.40824829f,  0.70710678f, 0.57735027f ),
+	float3( -0.40824829f, -0.70710678f, 0.57735027f )
+};
+
+float4 main( PS_INPUT i ) : COLOR
+{
+	float3 f3WorldPos = i.WorldPos_ProjPosZ.xyz;
+	float  f1Depth    = i.WorldPos_ProjPosZ.w;
+	float3 f3V        = normalize( g_f3EyePos - f3WorldPos );
+
+	float3 f3T = normalize( i.Tangent );
+	float3 f3B = normalize( i.Binormal );
+	float3 f3NGeo = normalize( i.Normal );
+
+	float2 f2UV = i.TexCoords1.xy;
+
+#if PARALLAX
+	float3 f3ViewTS = normalize( float3( dot( f3V, f3T ), dot( f3V, f3B ), dot( f3V, f3NGeo ) ) );
+	#if MRAOTEXTURE
+		f2UV = PBR_ParallaxOcclusionUV( Sampler_PBRMRAO, f2UV, f3ViewTS, cPBRParams.w, cPBREmission.w );
+	#elif BUMPMAPPED
+		f2UV = PBR_ParallaxOcclusionUV( Sampler_PBRBump, f2UV, f3ViewTS, cPBRParams.w, cPBREmission.w );
+	#endif
+#endif
+
+	float4 f4BaseSample = tex2D( Sampler_BaseTexture, f2UV );
+	float3 f3Albedo = f4BaseSample.rgb * cDefaultControls.rgb;
+	float  f1Alpha  = f4BaseSample.a;
+
+	// Tangent-space normal
+	float3 f3NormalTS = float3( 0.0f, 0.0f, 1.0f );
+#if BUMPMAPPED
+	float3 f3BumpSample = tex2D( Sampler_PBRBump, f2UV ).xyz * 2.0f - 1.0f;
+	f3NormalTS = normalize( f3BumpSample );
+#endif
+	float3 f3N = normalize( f3NormalTS.x * f3T + f3NormalTS.y * f3B + f3NormalTS.z * f3NGeo );
+
+	// MRAO parameters: R=Metallic, G=Roughness, B=AO
+	float f1Metallic  = saturate( cPBRParams.x );
+	float f1Roughness = clamp( cPBRParams.y, 0.04f, 1.0f );
+	float f1AO        = saturate( cPBRParams.z );
+#if MRAOTEXTURE
+	float3 f3MRAO = tex2D( Sampler_PBRMRAO, f2UV ).rgb;
+	f1Metallic  = saturate( f3MRAO.r * cPBRParams.x );
+	f1Roughness = clamp( f3MRAO.g * cPBRParams.y, 0.04f, 1.0f );
+	f1AO        = lerp( 1.0f, f3MRAO.b, saturate( cPBRParams.z ) );
+#endif
+
+	float3 f3F0 = lerp( float3( 0.04f, 0.04f, 0.04f ), f3Albedo, f1Metallic );
+	float  f1NdotV = max( dot( f3N, f3V ), 0.001f );
+
+	// Sample Source 3-basis Radiosity Normal Map lightmap
+	float3 f3LM1 = tex2D( Sampler_PBRLightmap, i.LightmapTexCoord.xy ).rgb      * LIGHT_MAP_SCALE * g_f1LightmapScaleFactor;
+	float3 f3LM2 = tex2D( Sampler_PBRLightmap, i.LightmapTexCoord2And3.xy ).rgb * LIGHT_MAP_SCALE * g_f1LightmapScaleFactor;
+	float3 f3LM3 = tex2D( Sampler_PBRLightmap, i.LightmapTexCoord2And3.zw ).rgb * LIGHT_MAP_SCALE * g_f1LightmapScaleFactor;
+
+	float3 f3Dp = saturate( float3(
+		dot( f3NormalTS, g_RNMBasis[0] ),
+		dot( f3NormalTS, g_RNMBasis[1] ),
+		dot( f3NormalTS, g_RNMBasis[2] ) ) );
+	f3Dp *= f3Dp;
+	float f1SumDp = max( dot( f3Dp, float3( 1.0f, 1.0f, 1.0f ) ), 0.001f );
+	float3 f3Irradiance = ( f3LM1 * f3Dp.x + f3LM2 * f3Dp.y + f3LM3 * f3Dp.z ) / f1SumDp;
+
+	// Approximate dominant light direction from RNM basis intensities for GGX brush specular
+	float3 f3Lum = float3(
+		dot( f3LM1, float3( 0.299f, 0.587f, 0.114f ) ),
+		dot( f3LM2, float3( 0.299f, 0.587f, 0.114f ) ),
+		dot( f3LM3, float3( 0.299f, 0.587f, 0.114f ) ) );
+	float3 f3DomTS = normalize( g_RNMBasis[0] * ( f3Lum.x + 0.01f ) + g_RNMBasis[1] * ( f3Lum.y + 0.01f ) + g_RNMBasis[2] * ( f3Lum.z + 0.01f ) );
+	float3 f3DomWS = normalize( f3DomTS.x * f3T + f3DomTS.y * f3B + f3DomTS.z * f3NGeo );
+
+	// Diffuse + directional GGX specular from baked radiosity lightmap
+	float3 f3F = PBR_FresnelSchlickRoughness( f1NdotV, f3F0, f1Roughness );
+	float3 f3kD = ( 1.0f - f3F ) * ( 1.0f - f1Metallic );
+	float3 f3Direct = PBR_EvaluateDirectLight( f3N, f3V, f3DomWS, f3Albedo, f1Metallic, f1Roughness, f3F0, f3Irradiance * 0.75f );
+	float3 f3Diffuse = f3kD * f3Albedo * f3Irradiance * 0.65f;
+
+	// IBL Specular from Cubemap ($envmap) with roughness-driven mip bias
+	float3 f3IBLSpec = float3( 0.0f, 0.0f, 0.0f );
+#if CUBEMAP
+	float3 f3R = reflect( -f3V, f3N );
+	float f1MipBias = f1Roughness * cPBREnvMapTint.w;
+	float3 f3EnvSample = texCUBEbias( Sampler_PBREnvMap, float4( f3R, f1MipBias ) ).rgb * ENV_MAP_SCALE * cPBREnvMapTint.rgb;
+	// Split-sum BRDF LUT analytic approximation (Karis / Lazarov)
+	float2 f2EnvBRDF = float2( 1.0f - f1Roughness * 0.65f, ( 1.0f - f1Roughness ) * 0.25f );
+	f3IBLSpec = f3EnvSample * ( f3F * f2EnvBRDF.x + f2EnvBRDF.y );
+#endif
+
+	float3 f3Color = ( f3Diffuse + f3Direct + f3IBLSpec ) * f1AO;
+
+#if EMISSION
+	f3Color += tex2D( Sampler_PBREmission, f2UV ).rgb * cPBREmission.rgb;
+#endif
+
+	return LUX_Finalise( float4( f3Color, f1Alpha ), f3WorldPos, f1Depth, g_f1AlphaModulation );
+}

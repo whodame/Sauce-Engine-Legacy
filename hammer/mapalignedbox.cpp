@@ -30,7 +30,7 @@ IMPLEMENT_MAPCLASS(CMapAlignedBox)
 //-----------------------------------------------------------------------------
 CMapClass *CMapAlignedBox::Create(CHelperInfo *pHelperInfo, CMapEntity *pParent)
 {
-	if (stricmp(pHelperInfo->GetName(), "wirebox") == 0)
+	if (stricmp(pHelperInfo->GetName(), "wirebox") == 0 || stricmp(pHelperInfo->GetName(), "obb") == 0)
 	{
 		const char *pMinsKeyName, *pMaxsKeyName;
 

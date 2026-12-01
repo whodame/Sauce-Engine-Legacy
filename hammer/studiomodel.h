@@ -54,7 +54,7 @@ class CStudioModelCache
 		static BOOL AddModel(StudioModel *pModel, const char *pszModelPath);
 		static void RemoveModel(StudioModel *pModel);
 
-		static ModelCache_t m_Cache[1024];
+		static CUtlVector<ModelCache_t> m_Cache;
 		static int m_nItems;
 };
 

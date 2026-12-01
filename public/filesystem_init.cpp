@@ -35,7 +35,7 @@
 #include "appframework/IAppSystemGroup.h"
 #include "tier1/smartptr.h"
 #if defined( _X360 )
-#include "xbox\xbox_win32stubs.h"
+#include "xbox/xbox_win32stubs.h"
 #endif
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -605,6 +605,25 @@ FSReturnCode_t FileSystem_LoadSearchPaths( CFSSearchPathsInit &initInfo )
 	char baseDir[MAX_PATH];
 	if ( !FileSystem_GetBaseDir( baseDir, sizeof( baseDir ) ) )
 		return SetupFileSystemError( false, FS_INVALID_PARAMETERS, "FileSystem_GetBaseDir failed." );
+
+	// When a tool is launched from bin/ (e.g. bin/hammer.exe) without -game,
+	// FileSystem_GetBaseDir() is empty, which would resolve relative gameinfo.txt
+	// entries (VPKs and platform/) against bin/ instead of the game root.
+	// Derive baseDir from the parent of initInfo.m_pDirectoryName (<root>/hl2 -> <root>).
+	if ( baseDir[0] == '\0' && initInfo.m_pDirectoryName[0] != '\0' )
+	{
+		char szModAbs[MAX_PATH];
+		V_MakeAbsolutePath( szModAbs, sizeof( szModAbs ), initInfo.m_pDirectoryName );
+		V_FixSlashes( szModAbs );
+		V_RemoveDotSlashes( szModAbs );
+		V_StripTrailingSlash( szModAbs );
+		Q_StripFilename( szModAbs );
+		V_StripTrailingSlash( szModAbs );
+		if ( szModAbs[0] != '\0' )
+		{
+			Q_strncpy( baseDir, szModAbs, sizeof( baseDir ) );
+		}
+	}
 
 	Msg("filesystem BaseDir: %s\n", baseDir);
 

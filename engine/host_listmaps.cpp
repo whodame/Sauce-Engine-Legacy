@@ -141,7 +141,7 @@ int CMapListItem::CheckFSHeaderVersion( char const *name )
 		g_pFileSystem->Close( fp );
 	}
 
-	return ( header.version >= MINBSPVERSION && header.version <= BSPVERSION ) ? VALID : INVALID;
+	return IsSupportedBSPVersion( header.version ) ? VALID : INVALID;
 }
 
 // How often to check the filesystem for updated map info

@@ -23,7 +23,7 @@ class CToolManager;
 //
 // Maximum number of hits that can be returned by ObjectsAt.
 //
-#define MAX_PICK_HITS			512
+#define MAX_PICK_HITS			4096
 
 typedef struct HitInfo_s HitInfo_t;
 

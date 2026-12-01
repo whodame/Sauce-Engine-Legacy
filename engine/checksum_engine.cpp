@@ -163,10 +163,10 @@ bool CRC_MapFile(CRC32_t *crcvalue, const char *pszFileName)
 	}
 
 	i = header.version;
-	if ( i < MINBSPVERSION || i > BSPVERSION )
+	if ( !IsSupportedBSPVersion( i ) )
 	{
 		g_pFileSystem->Close(fp);
-		ConMsg("Map [%s] has incorrect BSP version (%i should be %i).\n", pszFileName, i, BSPVERSION);
+		ConMsg("Map [%s] has incorrect BSP version (%i should be %i-%i or %i).\n", pszFileName, i, MINBSPVERSION, BSPVERSION, BSPVERSION_STRATA);
 		return false;
 	}
 
@@ -251,10 +251,10 @@ bool MD5_MapFile(MD5Value_t *md5value, const char *pszFileName)
 	}
 
 	i = header.version;
-	if ( i < MINBSPVERSION || i > BSPVERSION )
+	if ( !IsSupportedBSPVersion( i ) )
 	{
 		g_pFileSystem->Close(fp);
-		ConMsg("Map [%s] has incorrect BSP version (%i should be %i).\n", pszFileName, i, BSPVERSION);
+		ConMsg("Map [%s] has incorrect BSP version (%i should be %i-%i or %i).\n", pszFileName, i, MINBSPVERSION, BSPVERSION, BSPVERSION_STRATA);
 		return false;
 	}
 

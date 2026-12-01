@@ -1521,6 +1521,8 @@ channel_t *SND_PickStaticChannel(int soundsource, CSfxTable *pSfx)
 }
 
 
+static ConVar snd_hrtf( "snd_hrtf", "0", FCVAR_ARCHIVE, "Enable binaural headphone head-shadow and rear-pinna spatialization (0=stock, 1=enabled)" );
+
 void S_SpatializeChannel( int pVolume[CCHANVOLUMES/2], int master_vol, const Vector *psourceDir, float gain, float mono )
 {
 	float lscale, rscale, scale;
@@ -1543,6 +1545,33 @@ void S_SpatializeChannel( int pVolume[CCHANVOLUMES/2], int master_vol, const Vec
 		// at radius * 1.0, dotRight == dotRight
 
 		dotRight   *= (1.0 - mono);
+	}
+
+	if ( snd_hrtf.GetBool() )
+	{
+		// Physically-inspired binaural ILD head-shadow + rear-pinna + elevation attenuation
+		float flPan = clamp( dotRight, -1.0f, 1.0f );
+		float flFront = DotProduct( listener_forward, sourceDir );
+		float flUp = DotProduct( listener_up, sourceDir );
+
+		// Contralateral head-shadow curve (stronger ILD separation than naive linear pan)
+		float flRightGain = powf( clamp( 0.5f * ( 1.0f + flPan ), 0.02f, 1.0f ), 0.72f );
+		float flLeftGain  = powf( clamp( 0.5f * ( 1.0f - flPan ), 0.02f, 1.0f ), 0.72f );
+
+		// Rear pinna shadowing when source is behind listener, blended out by mono radius
+		float flRearAtten = 1.0f;
+		if ( flFront < 0.0f )
+		{
+			flRearAtten = 1.0f + 0.22f * flFront * ( 1.0f - clamp( mono, 0.0f, 1.0f ) );
+		}
+
+		// Subtle elevation cueing above/below the ear plane
+		float flElevAtten = 1.0f - 0.08f * fabsf( clamp( flUp, -1.0f, 1.0f ) ) * ( 1.0f - clamp( mono, 0.0f, 1.0f ) );
+		float flTotalGain = gain * flRearAtten * flElevAtten;
+
+		pVolume[IFRONT_RIGHT] = clamp( (int)( master_vol * flTotalGain * flRightGain ), 0, 255 );
+		pVolume[IFRONT_LEFT]  = clamp( (int)( master_vol * flTotalGain * flLeftGain ), 0, 255 );
+		return;
 	}
 
 	rscale = 1.0 + dotRight;

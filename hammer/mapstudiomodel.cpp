@@ -53,6 +53,11 @@ CMapClass *CMapStudioModel::CreateMapStudioModel(CHelperInfo *pHelperInfo, CMapE
 	if (pszModel == NULL)
 	{
 		pszModel = pParent->GetKeyValue("model");
+		// Avoid creating an ERROR studio model when "model" points to a sprite/material (e.g., env_sprite on copy/paste)
+		if (pszModel != NULL && V_stristr(pszModel, ".mdl") == NULL)
+		{
+			return(NULL);
+		}
 	}
 
 	//

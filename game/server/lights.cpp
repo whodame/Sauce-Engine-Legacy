@@ -233,22 +233,41 @@ LINK_ENTITY_TO_CLASS( light_spot, CLight );
 LINK_ENTITY_TO_CLASS( light_glspot, CLight );
 
 
+static ConVar r_csm_auto_sun( "r_csm_auto_sun", "0", FCVAR_ARCHIVE, "Automatically spawn dynamic sun shadows (env_cascade_light) from light_environment on maps without one" );
+
 class CEnvLight : public CLight
 {
 public:
 	DECLARE_CLASS( CEnvLight, CLight );
 
+	CEnvLight()
+	{
+		m_szSunLight[0] = '\0';
+		m_flSunPitch = -45.0f;
+		m_bHasSunPitch = false;
+	}
+
 	bool	KeyValue( const char *szKeyName, const char *szValue ); 
 	void	Spawn( void );
+
+private:
+	char	m_szSunLight[128];
+	float	m_flSunPitch;
+	bool	m_bHasSunPitch;
 };
 
 LINK_ENTITY_TO_CLASS( light_environment, CEnvLight );
 
 bool CEnvLight::KeyValue( const char *szKeyName, const char *szValue )
 {
-	if (FStrEq(szKeyName, "_light"))
+	if ( FStrEq( szKeyName, "_light" ) )
 	{
-		// nothing
+		Q_strncpy( m_szSunLight, szValue, sizeof( m_szSunLight ) );
+	}
+	else if ( FStrEq( szKeyName, "pitch" ) )
+	{
+		m_flSunPitch = (float)atof( szValue );
+		m_bHasSunPitch = true;
 	}
 	else
 	{
@@ -262,4 +281,31 @@ bool CEnvLight::KeyValue( const char *szKeyName, const char *szValue )
 void CEnvLight::Spawn( void )
 {
 	BaseClass::Spawn( );
+
+	if ( r_csm_auto_sun.GetBool() &&
+		 !gEntList.FindEntityByClassname( NULL, "env_cascade_light" ) &&
+		 !gEntList.FindEntityByClassname( NULL, "env_global_light" ) )
+	{
+		CBaseEntity *pCSM = CreateEntityByName( "env_cascade_light" );
+		if ( pCSM )
+		{
+			QAngle sunAngles = GetAbsAngles();
+			if ( m_bHasSunPitch )
+			{
+				// Source light_environment pitch is negated relative to entity pitch
+				sunAngles.x = -m_flSunPitch;
+			}
+			char szAng[64];
+			Q_snprintf( szAng, sizeof( szAng ), "%.2f %.2f %.2f", sunAngles.x, sunAngles.y, sunAngles.z );
+			pCSM->KeyValue( "angles", szAng );
+			if ( m_szSunLight[0] )
+			{
+				pCSM->KeyValue( "color", m_szSunLight );
+			}
+			pCSM->KeyValue( "enableshadows", "1" );
+			pCSM->KeyValue( "maxshadowdistance", "1200" );
+			pCSM->KeyValue( "brightnessscale", "0.65" );
+			DispatchSpawn( pCSM );
+		}
+	}
 }

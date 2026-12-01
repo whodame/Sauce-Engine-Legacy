@@ -21,8 +21,15 @@
 #define IDBSPHEADER	(('P'<<24)+('S'<<16)+('B'<<8)+'V')		
 
 // MINBSPVERSION is the minimum acceptable version.  The engine will load MINBSPVERSION through BSPVERSION
+// as well as BSPVERSION_STRATA (25) additively.
 #define MINBSPVERSION 19
 #define BSPVERSION 21
+#define BSPVERSION_STRATA 25
+
+inline bool IsSupportedBSPVersion( int nVersion )
+{
+	return ( nVersion >= MINBSPVERSION && nVersion <= BSPVERSION ) || ( nVersion == BSPVERSION_STRATA );
+}
 
 
 // This needs to match the value in gl_lightmap.h

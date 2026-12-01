@@ -2169,9 +2169,13 @@ void ValidateHeader( const char *filename, const dheader_t *pHeader )
 	{
 		Error ("%s is not a IBSP file", filename);
 	}
-	if ( pHeader->version < MINBSPVERSION || pHeader->version > BSPVERSION )
+	if ( !IsSupportedBSPVersion( pHeader->version ) )
 	{
-		Error ("%s is version %i, not %i", filename, pHeader->version, BSPVERSION);
+		Error ("%s is version %i, not %i-%i or %i", filename, pHeader->version, MINBSPVERSION, BSPVERSION, BSPVERSION_STRATA);
+	}
+	if ( g_nTargetBSPVersion == 0 )
+	{
+		g_nTargetBSPVersion = pHeader->version;
 	}
 }
 
@@ -2619,6 +2623,8 @@ WriteBSPFile
 Swaps the bsp file in place, so it should not be referenced again
 =============
 */
+int g_nTargetBSPVersion = 0;
+
 void WriteBSPFile( const char *filename, char *pUnused )
 {		
 	if ( texinfo.Count() > MAX_MAP_TEXINFO )
@@ -2632,7 +2638,7 @@ void WriteBSPFile( const char *filename, char *pUnused )
 	memset( g_pBSPHeader, 0, sizeof( dheader_t ) );
 
 	g_pBSPHeader->ident = IDBSPHEADER;
-	g_pBSPHeader->version = BSPVERSION;
+	g_pBSPHeader->version = IsSupportedBSPVersion( g_nTargetBSPVersion ) ? g_nTargetBSPVersion : BSPVERSION;
 	g_pBSPHeader->mapRevision = g_MapRevision;
 
 	g_hBSPFile = SafeOpenWrite( filename );
@@ -3090,6 +3096,12 @@ void UnparseEntities (void)
 		ep = entities[i].epairs;
 		if (!ep)
 			continue;	// ent got removed
+
+		// Strip editor-only helper entities marked with _removeaftercompile or hammer_only
+		const char *pszRemove = ValueForKey( &entities[i], "_removeaftercompile" );
+		const char *pszHammerOnly = ValueForKey( &entities[i], "hammer_only" );
+		if ( ( pszRemove && atoi( pszRemove ) != 0 ) || ( pszHammerOnly && atoi( pszHammerOnly ) != 0 ) )
+			continue;
 		
 		buffer.PutString( "{\n" );
 				

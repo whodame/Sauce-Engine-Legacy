@@ -1,0 +1,134 @@
+//========= Sauce Engine — Native PBR Model Pixel Shader (DX9 SM3.0) ========//
+//
+// STATIC: "BUMPMAPPED"		"0..1"
+// STATIC: "MRAOTEXTURE"	"0..1"
+// STATIC: "EMISSION"		"0..1"
+// STATIC: "CUBEMAP"		"0..1"
+// STATIC: "PARALLAX"		"0..1"
+//
+// DYNAMIC: "NUM_LIGHTS"	"0..4"
+//
+//===========================================================================//
+
+#define TONEMAP_SCALE_LINEAR
+#define RADIALFOG
+#define NUM_LIGHTS_COMBO NUM_LIGHTS
+
+#include "lux_common_ps_fxc.h"
+#include "lux_common_lighting.h"
+#include "lux_pbr_common.h"
+
+// PBR constants (c0..c3 are free in LUX register map)
+const float4 cPBRParams			: register(REGISTER_FLOAT_000);
+const float4 cPBREmission		: register(REGISTER_FLOAT_001);
+const float4 cPBREnvMapTint		: register(REGISTER_FLOAT_002);
+
+sampler Sampler_PBRBump			: register(s1);
+sampler Sampler_PBRMRAO			: register(s2);
+sampler Sampler_PBREmission		: register(s3);
+sampler Sampler_PBREnvMap		: register(s4);
+
+struct PS_INPUT
+{
+	float4 WorldPos_ProjPosZ		: TEXCOORD0;
+	float4 TexCoords1				: TEXCOORD1;
+	float4 TexCoords2				: TEXCOORD2;
+	float4 LightAtten				: TEXCOORD3;
+	float3 StaticLight0				: TEXCOORD5;
+	float3 StaticLight1				: TEXCOORD6;
+	float4 Tangent					: TANGENT;
+	float4 Binormal					: BINORMAL;
+	float4 Normal					: NORMAL;
+};
+
+float4 main( PS_INPUT i ) : COLOR
+{
+	float3 f3WorldPos = i.WorldPos_ProjPosZ.xyz;
+	float  f1Depth    = i.WorldPos_ProjPosZ.w;
+	float3 f3V        = normalize( g_f3EyePos - f3WorldPos );
+
+	float3 f3T    = normalize( i.Tangent.xyz );
+	float3 f3B    = normalize( i.Binormal.xyz );
+	float3 f3NGeo = normalize( i.Normal.xyz );
+
+	float2 f2UV = i.TexCoords1.xy;
+
+#if PARALLAX
+	float3 f3ViewTS = normalize( float3( dot( f3V, f3T ), dot( f3V, f3B ), dot( f3V, f3NGeo ) ) );
+	#if MRAOTEXTURE
+		f2UV = PBR_ParallaxOcclusionUV( Sampler_PBRMRAO, f2UV, f3ViewTS, cPBRParams.w, cPBREmission.w );
+	#elif BUMPMAPPED
+		f2UV = PBR_ParallaxOcclusionUV( Sampler_PBRBump, f2UV, f3ViewTS, cPBRParams.w, cPBREmission.w );
+	#endif
+#endif
+
+	float4 f4BaseSample = tex2D( Sampler_BaseTexture, f2UV );
+	float3 f3Albedo = f4BaseSample.rgb * cDefaultControls.rgb;
+	float  f1Alpha  = f4BaseSample.a;
+
+	float3 f3NormalTS = float3( 0.0f, 0.0f, 1.0f );
+#if BUMPMAPPED
+	f3NormalTS = normalize( tex2D( Sampler_PBRBump, f2UV ).xyz * 2.0f - 1.0f );
+#endif
+	float3 f3N = normalize( f3NormalTS.x * f3T + f3NormalTS.y * f3B + f3NormalTS.z * f3NGeo );
+
+	float f1Metallic  = saturate( cPBRParams.x );
+	float f1Roughness = clamp( cPBRParams.y, 0.04f, 1.0f );
+	float f1AO        = saturate( cPBRParams.z );
+#if MRAOTEXTURE
+	float3 f3MRAO = tex2D( Sampler_PBRMRAO, f2UV ).rgb;
+	f1Metallic  = saturate( f3MRAO.r * cPBRParams.x );
+	f1Roughness = clamp( f3MRAO.g * cPBRParams.y, 0.04f, 1.0f );
+	f1AO        = lerp( 1.0f, f3MRAO.b, saturate( cPBRParams.z ) );
+#endif
+
+	float3 f3F0 = lerp( float3( 0.04f, 0.04f, 0.04f ), f3Albedo, f1Metallic );
+	float  f1NdotV = max( dot( f3N, f3V ), 0.001f );
+
+	// Direct Cook-Torrance GGX lighting across up to 4 dynamic lights
+	float3 f3Direct = float3( 0.0f, 0.0f, 0.0f );
+#if (NUM_LIGHTS > 0)
+	[unroll]
+	for ( int n = 0; n < NUM_LIGHTS; ++n )
+	{
+		float3 f3LightColor;
+		float3 f3LightPos;
+		if ( n == 3 )
+		{
+			f3LightColor = float3( cLightInfo[0].color.w, cLightInfo[0].pos.w, cLightInfo[1].color.w ) * i.LightAtten[n];
+			f3LightPos   = float3( cLightInfo[1].pos.w, cLightInfo[2].color.w, cLightInfo[2].pos.w );
+		}
+		else
+		{
+			f3LightColor = cLightInfo[n].color.xyz * i.LightAtten[n];
+			f3LightPos   = cLightInfo[n].pos.xyz;
+		}
+		float3 f3L = normalize( f3LightPos - f3WorldPos );
+		f3Direct += PBR_EvaluateDirectLight( f3N, f3V, f3L, f3Albedo, f1Metallic, f1Roughness, f3F0, f3LightColor * PBR_PI );
+	}
+#endif
+
+	// Indirect diffuse from 6-direction Ambient Cube
+	float3 f3AmbientIrrad = ComputeAmbientCube( f3N, cAmbientCube );
+	float3 f3F = PBR_FresnelSchlickRoughness( f1NdotV, f3F0, f1Roughness );
+	float3 f3kD = ( 1.0f - f3F ) * ( 1.0f - f1Metallic );
+	float3 f3IndirectDiffuse = f3kD * f3Albedo * f3AmbientIrrad;
+
+	// IBL Specular from Cubemap ($envmap) with roughness-driven mip bias
+	float3 f3IBLSpec = float3( 0.0f, 0.0f, 0.0f );
+#if CUBEMAP
+	float3 f3R = reflect( -f3V, f3N );
+	float f1MipBias = f1Roughness * cPBREnvMapTint.w;
+	float3 f3EnvSample = texCUBEbias( Sampler_PBREnvMap, float4( f3R, f1MipBias ) ).rgb * ENV_MAP_SCALE * cPBREnvMapTint.rgb;
+	float2 f2EnvBRDF = float2( 1.0f - f1Roughness * 0.65f, ( 1.0f - f1Roughness ) * 0.25f );
+	f3IBLSpec = f3EnvSample * ( f3F * f2EnvBRDF.x + f2EnvBRDF.y );
+#endif
+
+	float3 f3Color = f3Direct + ( f3IndirectDiffuse + f3IBLSpec ) * f1AO;
+
+#if EMISSION
+	f3Color += tex2D( Sampler_PBREmission, f2UV ).rgb * cPBREmission.rgb;
+#endif
+
+	return LUX_Finalise( float4( f3Color, f1Alpha ), f3WorldPos, f1Depth, g_f1AlphaModulation );
+}

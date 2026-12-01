@@ -15,6 +15,8 @@
 ConVar cl_globallight_freeze( "cl_globallight_freeze", "0" );
 ConVar cl_globallight_xoffset( "cl_globallight_xoffset", "0" );
 ConVar cl_globallight_yoffset( "cl_globallight_yoffset", "0" );
+ConVar r_csm_enabled( "r_csm_enabled", "1", FCVAR_ARCHIVE, "Enable dynamic orthographic sun / env_cascade_light shadows" );
+ConVar r_csm_texel_snap( "r_csm_texel_snap", "1", FCVAR_ARCHIVE, "Snap orthographic sun shadow frustum to shadow-map texels to prevent edge swimming" );
 
 static ConVar cl_globallight_slopescaledepthbias_shadowmap( "cl_globallight_slopescaledepthbias_shadowmap", "2.0", FCVAR_CHEAT );
 static ConVar cl_globallight_shadowfiltersize( "cl_globallight_shadowfiltersize", "1.0", FCVAR_CHEAT );
@@ -166,7 +168,7 @@ void C_GlobalLight::ClientThink()
 
 	bool bSuppressWorldLights = false;
 
-	if ( m_bEnabled )
+	if ( m_bEnabled && r_csm_enabled.GetBool() )
 	{
 		C_BasePlayer *pLocalPlayer = C_BasePlayer::GetLocalPlayer();
 		if ( !pLocalPlayer )
@@ -221,6 +223,22 @@ void C_GlobalLight::ClientThink()
 
 		Vector vForward, vRight, vUp;
 		AngleVectors( angAngles, &vForward, &vRight, &vUp );
+
+		// Texel-snap orthographic sun shadow frustum to eliminate shadow shimmering on camera movement
+		if ( m_flOrthoSize > 0.0f && r_csm_texel_snap.GetBool() )
+		{
+			float flShadowRes = MAX( cl_globallight_depthres.GetFloat(), 256.0f );
+			float flTexelSize = ( m_flOrthoSize * 2.0f ) / flShadowRes;
+			if ( flTexelSize > 1e-4f )
+			{
+				float fR = DotProduct( vPos, vRight );
+				float fU = DotProduct( vPos, vUp );
+				float fF = DotProduct( vPos, vForward );
+				fR = floorf( fR / flTexelSize + 0.5f ) * flTexelSize;
+				fU = floorf( fU / flTexelSize + 0.5f ) * flTexelSize;
+				vPos = vRight * fR + vUp * fU + vForward * fF;
+			}
+		}
 
 		state.m_fHorizontalFOVDegrees = m_flFOV;
 		state.m_fVerticalFOVDegrees = m_flFOV;

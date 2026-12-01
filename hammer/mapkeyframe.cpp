@@ -245,6 +245,67 @@ void CMapKeyFrame::Render3D( CRender3D *pRender )
 		}
 	}
 
+	// Rope catenary sag preview for move_rope / keyframe_rope entities
+	if ( m_pNextKeyFrame && m_flSpeed <= 0 )
+	{
+		CMapEntity *pParentEnt = dynamic_cast<CMapEntity*>( GetParent() );
+		const char *pszClass = pParentEnt ? pParentEnt->GetClassName() : NULL;
+		if ( pszClass && ( !Q_stricmp( pszClass, "move_rope" ) || !Q_stricmp( pszClass, "keyframe_rope" ) ) )
+		{
+			if ( GetRenderFrame() != pRender->GetRenderFrame() )
+			{
+				pRender->PushRenderMode( RENDER_MODE_WIREFRAME );
+				SetRenderFrame( pRender->GetRenderFrame() );
+
+				Vector o1, o2;
+				GetOrigin( o1 );
+				m_pNextKeyFrame->GetOrigin( o2 );
+
+				float flSlack = 25.0f;
+				const char *pszSlack = pParentEnt->GetKeyValue( "Slack" );
+				if ( pszSlack && pszSlack[0] )
+				{
+					flSlack = (float)atof( pszSlack );
+				}
+
+				// Approximate Source rope sag from Slack keyvalue (engine subtracts ~100 baseline slack internally,
+				// while Hammer/VHE maps commonly use 25-200 for gentle to deep sag).
+				float flDist = ( o2 - o1 ).Length();
+				float flSag = max( 0.0f, flSlack * 0.5f );
+				if ( flDist > 1.0f )
+				{
+					flSag = min( flSag, flDist * 1.5f );
+				}
+
+				const int kRopeSegments = 16;
+				CMeshBuilder meshBuilder;
+				CMatRenderContextPtr pRenderContext( MaterialSystemInterface() );
+				IMesh *pMesh = pRenderContext->GetDynamicMesh();
+
+				meshBuilder.Begin( pMesh, MATERIAL_LINE_STRIP, kRopeSegments );
+				for ( int i = 0; i <= kRopeSegments; ++i )
+				{
+					float t = (float)i / (float)kRopeSegments;
+					Vector vPt = o1 + ( o2 - o1 ) * t;
+					vPt.z -= flSag * 4.0f * t * ( 1.0f - t );
+
+					if ( IsSelected() || ( pParentEnt && pParentEnt->IsSelected() ) )
+						meshBuilder.Color3ub( 255, 220, 64 );
+					else
+						meshBuilder.Color3ub( 190, 170, 120 );
+
+					meshBuilder.Position3f( vPt.x, vPt.y, vPt.z );
+					meshBuilder.AdvanceVertex();
+				}
+				meshBuilder.End();
+				pMesh->Draw();
+
+				pRender->PopRenderMode();
+			}
+			return;
+		}
+	}
+
 	// only draw if we have a valid connection
 	if ( m_pNextKeyFrame && m_flSpeed > 0 )
 	{

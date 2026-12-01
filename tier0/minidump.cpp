@@ -42,6 +42,178 @@ static tchar g_rgchMinidumpFilenamePrefix[MAX_PATH];
 // Process-wide comment to put into minidumps
 static char g_rgchMinidumpComment[2048];
 
+#if defined( _WIN64 ) && ( defined( _M_AMD64 ) || defined( _M_X64 ) || defined( __x86_64__ ) )
+typedef DWORD (WINAPI *PFN_SYMSETOPTIONS)( DWORD );
+typedef BOOL  (WINAPI *PFN_SYMINITIALIZE)( HANDLE, PCSTR, BOOL );
+typedef BOOL  (WINAPI *PFN_SYMCLEANUP)( HANDLE );
+typedef BOOL  (WINAPI *PFN_STACKWALK64)( DWORD, HANDLE, HANDLE, LPSTACKFRAME64, PVOID, PREAD_PROCESS_MEMORY_ROUTINE64, PFUNCTION_TABLE_ACCESS_ROUTINE64, PGET_MODULE_BASE_ROUTINE64, PTRANSLATE_ADDRESS_ROUTINE64 );
+typedef PVOID (WINAPI *PFN_SYMFUNCTIONTABLEACCESS64)( HANDLE, DWORD64 );
+typedef DWORD64 (WINAPI *PFN_SYMGETMODULEBASE64)( HANDLE, DWORD64 );
+typedef BOOL  (WINAPI *PFN_SYMFROMADDR)( HANDLE, DWORD64, PDWORD64, PSYMBOL_INFO );
+typedef BOOL  (WINAPI *PFN_SYMGETLINEFROMADDR64)( HANDLE, DWORD64, PDWORD, PIMAGEHLP_LINE64 );
+
+static const char *GetCrashExceptionName( DWORD dwCode )
+{
+	switch ( dwCode )
+	{
+	case EXCEPTION_ACCESS_VIOLATION:         return "EXCEPTION_ACCESS_VIOLATION";
+	case EXCEPTION_ARRAY_BOUNDS_EXCEEDED:    return "EXCEPTION_ARRAY_BOUNDS_EXCEEDED";
+	case EXCEPTION_BREAKPOINT:               return "EXCEPTION_BREAKPOINT";
+	case EXCEPTION_DATATYPE_MISALIGNMENT:    return "EXCEPTION_DATATYPE_MISALIGNMENT";
+	case EXCEPTION_FLT_DIVIDE_BY_ZERO:       return "EXCEPTION_FLT_DIVIDE_BY_ZERO";
+	case EXCEPTION_ILLEGAL_INSTRUCTION:      return "EXCEPTION_ILLEGAL_INSTRUCTION";
+	case EXCEPTION_IN_PAGE_ERROR:            return "EXCEPTION_IN_PAGE_ERROR";
+	case EXCEPTION_INT_DIVIDE_BY_ZERO:       return "EXCEPTION_INT_DIVIDE_BY_ZERO";
+	case EXCEPTION_PRIV_INSTRUCTION:         return "EXCEPTION_PRIV_INSTRUCTION";
+	case EXCEPTION_STACK_OVERFLOW:           return "EXCEPTION_STACK_OVERFLOW";
+	default:                                 return "EXCEPTION_UNKNOWN";
+	}
+}
+
+static void WriteCrashCallstackReport( HMODULE hDbgHelpDll, const tchar *pszMinidumpPath, unsigned int uExceptionCode, _EXCEPTION_POINTERS *pExceptionInfo )
+{
+	if ( !hDbgHelpDll || !pszMinidumpPath || !pExceptionInfo || !pExceptionInfo->ContextRecord )
+		return;
+
+	char szReportPath[MAX_PATH];
+	_snprintf( szReportPath, sizeof( szReportPath ), "%s", pszMinidumpPath );
+	szReportPath[sizeof( szReportPath ) - 1] = '\0';
+	char *pExt = strrchr( szReportPath, '.' );
+	if ( pExt )
+		*pExt = '\0';
+	strncat( szReportPath, ".crash.txt", sizeof( szReportPath ) - strlen( szReportPath ) - 1 );
+
+	FILE *fp = fopen( szReportPath, "w" );
+	if ( !fp )
+		return;
+
+	char szExePath[MAX_PATH] = { 0 };
+	::GetModuleFileNameA( NULL, szExePath, sizeof( szExePath ) );
+
+	time_t now = ::time( NULL );
+	struct tm *pTm = ::localtime( &now );
+	fprintf( fp, "=== Sauce Engine x64 Local Crash Report ===\n" );
+	if ( pTm )
+		fprintf( fp, "Timestamp : %04d-%02d-%02d %02d:%02d:%02d\n", pTm->tm_year + 1900, pTm->tm_mon + 1, pTm->tm_mday, pTm->tm_hour, pTm->tm_min, pTm->tm_sec );
+	fprintf( fp, "Process   : %s (PID=%lu, TID=%lu)\n", szExePath, ::GetCurrentProcessId(), ::GetCurrentThreadId() );
+	fprintf( fp, "Minidump  : %s\n", pszMinidumpPath );
+
+	DWORD dwCode = pExceptionInfo->ExceptionRecord ? pExceptionInfo->ExceptionRecord->ExceptionCode : (DWORD)uExceptionCode;
+	void *pAddr = pExceptionInfo->ExceptionRecord ? pExceptionInfo->ExceptionRecord->ExceptionAddress : NULL;
+	fprintf( fp, "Exception : %s (0x%08lX) at 0x%016llX\n", GetCrashExceptionName( dwCode ), dwCode, (unsigned long long)(uintptr_t)pAddr );
+	if ( pExceptionInfo->ExceptionRecord && dwCode == EXCEPTION_ACCESS_VIOLATION && pExceptionInfo->ExceptionRecord->NumberParameters >= 2 )
+	{
+		ULONG_PTR op = pExceptionInfo->ExceptionRecord->ExceptionInformation[0];
+		ULONG_PTR target = pExceptionInfo->ExceptionRecord->ExceptionInformation[1];
+		const char *pszOp = ( op == 0 ) ? "READ" : ( ( op == 1 ) ? "WRITE" : ( ( op == 8 ) ? "DEP_EXEC" : "ACCESS" ) );
+		fprintf( fp, "FaultInfo : %s address 0x%016llX\n", pszOp, (unsigned long long)target );
+	}
+	if ( g_rgchMinidumpComment[0] != '\0' )
+	{
+		fprintf( fp, "Comment   : %s\n", g_rgchMinidumpComment );
+	}
+
+	const CONTEXT *pCtx = pExceptionInfo->ContextRecord;
+	fprintf( fp, "\n--- x64 Registers ---\n" );
+	fprintf( fp, "RIP=0x%016llX  RSP=0x%016llX  RBP=0x%016llX\n", (unsigned long long)pCtx->Rip, (unsigned long long)pCtx->Rsp, (unsigned long long)pCtx->Rbp );
+	fprintf( fp, "RAX=0x%016llX  RBX=0x%016llX  RCX=0x%016llX  RDX=0x%016llX\n", (unsigned long long)pCtx->Rax, (unsigned long long)pCtx->Rbx, (unsigned long long)pCtx->Rcx, (unsigned long long)pCtx->Rdx );
+	fprintf( fp, "RSI=0x%016llX  RDI=0x%016llX  R8 =0x%016llX  R9 =0x%016llX\n", (unsigned long long)pCtx->Rsi, (unsigned long long)pCtx->Rdi, (unsigned long long)pCtx->R8, (unsigned long long)pCtx->R9 );
+	fprintf( fp, "R10=0x%016llX  R11=0x%016llX  R12=0x%016llX  R13=0x%016llX\n", (unsigned long long)pCtx->R10, (unsigned long long)pCtx->R11, (unsigned long long)pCtx->R12, (unsigned long long)pCtx->R13 );
+	fprintf( fp, "R14=0x%016llX  R15=0x%016llX  EFLAGS=0x%08lX\n", (unsigned long long)pCtx->R14, (unsigned long long)pCtx->R15, pCtx->EFlags );
+
+	PFN_SYMSETOPTIONS pfnSymSetOptions = (PFN_SYMSETOPTIONS)::GetProcAddress( hDbgHelpDll, "SymSetOptions" );
+	PFN_SYMINITIALIZE pfnSymInitialize = (PFN_SYMINITIALIZE)::GetProcAddress( hDbgHelpDll, "SymInitialize" );
+	PFN_SYMCLEANUP pfnSymCleanup = (PFN_SYMCLEANUP)::GetProcAddress( hDbgHelpDll, "SymCleanup" );
+	PFN_STACKWALK64 pfnStackWalk64 = (PFN_STACKWALK64)::GetProcAddress( hDbgHelpDll, "StackWalk64" );
+	PFN_SYMFUNCTIONTABLEACCESS64 pfnSymTableAccess = (PFN_SYMFUNCTIONTABLEACCESS64)::GetProcAddress( hDbgHelpDll, "SymFunctionTableAccess64" );
+	PFN_SYMGETMODULEBASE64 pfnSymGetModBase = (PFN_SYMGETMODULEBASE64)::GetProcAddress( hDbgHelpDll, "SymGetModuleBase64" );
+	PFN_SYMFROMADDR pfnSymFromAddr = (PFN_SYMFROMADDR)::GetProcAddress( hDbgHelpDll, "SymFromAddr" );
+	PFN_SYMGETLINEFROMADDR64 pfnSymGetLine = (PFN_SYMGETLINEFROMADDR64)::GetProcAddress( hDbgHelpDll, "SymGetLineFromAddr64" );
+
+	if ( pfnStackWalk64 && pfnSymTableAccess && pfnSymGetModBase )
+	{
+		HANDLE hProc = ::GetCurrentProcess();
+		HANDLE hThread = ::GetCurrentThread();
+		bool bSymInit = false;
+		if ( pfnSymSetOptions && pfnSymInitialize )
+		{
+			pfnSymSetOptions( SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES );
+			bSymInit = ( pfnSymInitialize( hProc, NULL, TRUE ) != FALSE );
+		}
+
+		CONTEXT walkCtx = *pCtx;
+		STACKFRAME64 frame;
+		memset( &frame, 0, sizeof( frame ) );
+		frame.AddrPC.Offset = walkCtx.Rip;
+		frame.AddrPC.Mode = AddrModeFlat;
+		frame.AddrFrame.Offset = walkCtx.Rbp;
+		frame.AddrFrame.Mode = AddrModeFlat;
+		frame.AddrStack.Offset = walkCtx.Rsp;
+		frame.AddrStack.Mode = AddrModeFlat;
+
+		fprintf( fp, "\n--- Callstack ---\n" );
+		unsigned char symBuf[sizeof( SYMBOL_INFO ) + MAX_SYM_NAME];
+		SYMBOL_INFO *pSym = (SYMBOL_INFO *)symBuf;
+
+		for ( int iFrame = 0; iFrame < 64; ++iFrame )
+		{
+			if ( !pfnStackWalk64( IMAGE_FILE_MACHINE_AMD64, hProc, hThread, &frame, &walkCtx, NULL, pfnSymTableAccess, pfnSymGetModBase, NULL ) )
+				break;
+			if ( frame.AddrPC.Offset == 0 )
+				break;
+
+			DWORD64 pc = frame.AddrPC.Offset;
+			char szModName[MAX_PATH] = "<unknown>";
+			DWORD64 modBase = pfnSymGetModBase( hProc, pc );
+			HMODULE hMod = NULL;
+			if ( ::GetModuleHandleExA( GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)(uintptr_t)pc, &hMod ) && hMod )
+			{
+				char szFullMod[MAX_PATH];
+				if ( ::GetModuleFileNameA( hMod, szFullMod, sizeof( szFullMod ) ) )
+				{
+					const char *pSlash = strrchr( szFullMod, '\\' );
+					_snprintf( szModName, sizeof( szModName ), "%s", pSlash ? ( pSlash + 1 ) : szFullMod );
+					szModName[sizeof( szModName ) - 1] = '\0';
+				}
+				if ( modBase == 0 )
+					modBase = (DWORD64)(uintptr_t)hMod;
+			}
+
+			fprintf( fp, "  #%02d  0x%016llX  %s+0x%llX", iFrame, (unsigned long long)pc, szModName, (unsigned long long)( pc - modBase ) );
+
+			if ( bSymInit && pfnSymFromAddr )
+			{
+				memset( pSym, 0, sizeof( SYMBOL_INFO ) );
+				pSym->SizeOfStruct = sizeof( SYMBOL_INFO );
+				pSym->MaxNameLen = MAX_SYM_NAME - 1;
+				DWORD64 disp = 0;
+				if ( pfnSymFromAddr( hProc, pc, &disp, pSym ) )
+				{
+					fprintf( fp, "  %s+0x%llX", pSym->Name, (unsigned long long)disp );
+				}
+				if ( pfnSymGetLine )
+				{
+					IMAGEHLP_LINE64 lineInfo;
+					memset( &lineInfo, 0, sizeof( lineInfo ) );
+					lineInfo.SizeOfStruct = sizeof( IMAGEHLP_LINE64 );
+					DWORD lineDisp = 0;
+					if ( pfnSymGetLine( hProc, pc, &lineDisp, &lineInfo ) && lineInfo.FileName )
+					{
+						fprintf( fp, "  [%s:%lu]", lineInfo.FileName, lineInfo.LineNumber );
+					}
+				}
+			}
+			fprintf( fp, "\n" );
+		}
+
+		if ( bSymInit && pfnSymCleanup )
+			pfnSymCleanup( hProc );
+	}
+
+	fclose( fp );
+}
+#endif
+
 //-----------------------------------------------------------------------------
 // Purpose: Creates a new file and dumps the exception info into it
 // Input  : uStructuredExceptionCode	- windows exception code, unused.
@@ -171,6 +343,13 @@ bool WriteMiniDumpUsingExceptionInfo(
 
 			bMinidumpResult = (*pfnMiniDumpWrite)( ::GetCurrentProcess(), ::GetCurrentProcessId(), hFile, (MINIDUMP_TYPE)minidumpType, &ExInfo, &StreamInformationHeader, NULL );
 			::CloseHandle( hFile );
+
+#if defined( _WIN64 ) && ( defined( _M_AMD64 ) || defined( _M_X64 ) || defined( __x86_64__ ) )
+			if ( bMinidumpResult )
+			{
+				WriteCrashCallstackReport( hDbgHelpDll, rgchFileName, uStructuredExceptionCode, pExceptionInfo );
+			}
+#endif
 
 			// Clear comment for next time
 			g_rgchMinidumpComment[0] = '\0';

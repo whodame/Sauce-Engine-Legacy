@@ -463,12 +463,12 @@ void CMapLoadHelper::Init( model_t *pMapModel, const char *loadname )
 		return;
 	}
 
-	if ( s_MapHeader.version < MINBSPVERSION || s_MapHeader.version > BSPVERSION )
+	if ( !IsSupportedBSPVersion( s_MapHeader.version ) )
 	{
 		g_pFileSystem->Close( s_MapFileHandle );
 		s_MapFileHandle = FILESYSTEM_INVALID_HANDLE;
-		Host_Error( "CMapLoadHelper::Init, map %s has wrong version (%i when expecting %i)\n", s_szMapName,
-			s_MapHeader.version, BSPVERSION );
+		Host_Error( "CMapLoadHelper::Init, map %s has wrong version (%i when expecting %i-%i or %i)\n", s_szMapName,
+			s_MapHeader.version, MINBSPVERSION, BSPVERSION, BSPVERSION_STRATA );
 		return;
 	}
 
@@ -572,9 +572,9 @@ void CMapLoadHelper::InitFromMemory( model_t *pMapModel, const void *pData, int 
 		return;
 	}
 
-	if ( s_MapHeader.version < MINBSPVERSION || s_MapHeader.version > BSPVERSION )
+	if ( !IsSupportedBSPVersion( s_MapHeader.version ) )
 	{
-		Host_Error( "CMapLoadHelper::Init, map %s has wrong version (%i when expecting %i)\n", s_szMapName, s_MapHeader.version, BSPVERSION );
+		Host_Error( "CMapLoadHelper::Init, map %s has wrong version (%i when expecting %i-%i or %i)\n", s_szMapName, s_MapHeader.version, MINBSPVERSION, BSPVERSION, BSPVERSION_STRATA );
 		return;
 	}
 
@@ -5510,7 +5510,7 @@ bool CModelLoader::Map_IsValid( char const *pMapFile, bool bQuiet /* = false */ 
 
 		if ( header.ident == IDBSPHEADER )
 		{
-			if ( header.version >= MINBSPVERSION && header.version <= BSPVERSION )
+			if ( IsSupportedBSPVersion( header.version ) )
 			{
 				V_strncpy( s_szLastMapFile, szMapFile, sizeof( s_szLastMapFile ) );
 				return true;

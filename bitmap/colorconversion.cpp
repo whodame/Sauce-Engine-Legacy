@@ -394,9 +394,10 @@ static inline void DecodeColorBlock( CDestPixel *pOutputImage, DXTColBlock *pCol
 template <class CDestPixel> 
 static inline void DecodeAlpha3BitLinear( CDestPixel *pImPos, DXTAlphaBlock3BitLinear *pAlphaBlock, int width, int nChannelSelect = 3 )
 {
-	static BYTE		gBits[4][4];
-	static WORD		gAlphas[8];
-	static BGRA8888_t	gACol[4][4];
+	BYTE		gBits[4][4];
+	WORD		gAlphas[8];
+	BGRA8888_t	gACol[4][4];
+	memset( gACol, 0, sizeof( gACol ) );
 
 	gAlphas[0] = pAlphaBlock->alpha0;
 	gAlphas[1] = pAlphaBlock->alpha1;
@@ -453,8 +454,8 @@ static inline void DecodeAlpha3BitLinear( CDestPixel *pImPos, DXTAlphaBlock3BitL
 	bits >>= 3;
 	gBits[1][3] = (BYTE)( bits & mask );
 
-	// now for last two rows:
-	memcpy( &bits, &(pAlphaBlock->stuff[3]), sizeof(DWORD) );
+	// now for last two rows (read exactly 3 bytes to avoid 1-byte OOB read past stuff[6]):
+	bits = (uint32)pAlphaBlock->stuff[3] | ( (uint32)pAlphaBlock->stuff[4] << 8 ) | ( (uint32)pAlphaBlock->stuff[5] << 16 );
 
 	gBits[2][0] = (BYTE)( bits & mask );
 	bits >>= 3;
@@ -823,53 +824,114 @@ static DWORD GetDXTCEncodeType( ImageFormat imageFormat )
 	}
 }
 
-// Convert RGBA input to ATI1N or ATI2N format
+// Native x64 BC4 (single-channel 4x4 block) encoder used by ATI1N and ATI2N
+static void EncodeBC4ChannelBlock( const uint8 vals[16], uint8 outBlock[8] )
+{
+	uint8 minV = 255, maxV = 0;
+	for ( int i = 0; i < 16; ++i )
+	{
+		if ( vals[i] < minV ) minV = vals[i];
+		if ( vals[i] > maxV ) maxV = vals[i];
+	}
+
+	outBlock[0] = maxV;
+	outBlock[1] = minV;
+
+	uint8 palette[8];
+	palette[0] = maxV;
+	palette[1] = minV;
+	if ( maxV > minV )
+	{
+		palette[2] = (uint8)( ( 6 * maxV + 1 * minV ) / 7 );
+		palette[3] = (uint8)( ( 5 * maxV + 2 * minV ) / 7 );
+		palette[4] = (uint8)( ( 4 * maxV + 3 * minV ) / 7 );
+		palette[5] = (uint8)( ( 3 * maxV + 4 * minV ) / 7 );
+		palette[6] = (uint8)( ( 2 * maxV + 5 * minV ) / 7 );
+		palette[7] = (uint8)( ( 1 * maxV + 6 * minV ) / 7 );
+	}
+	else
+	{
+		for ( int k = 2; k < 8; ++k )
+			palette[k] = maxV;
+	}
+
+	uint64 bitAccum = 0;
+	for ( int i = 0; i < 16; ++i )
+	{
+		int bestIdx = 0;
+		int bestErr = 999999;
+		for ( int k = 0; k < 8; ++k )
+		{
+			int err = abs( (int)vals[i] - (int)palette[k] );
+			if ( err < bestErr )
+			{
+				bestErr = err;
+				bestIdx = k;
+			}
+		}
+		bitAccum |= ( (uint64)bestIdx ) << ( i * 3 );
+	}
+
+	for ( int b = 0; b < 6; ++b )
+	{
+		outBlock[2 + b] = (uint8)( ( bitAccum >> ( b * 8 ) ) & 0xFF );
+	}
+}
+
+// Convert RGBA/BGRA/ARGB input to ATI1N (BC4) or ATI2N (BC5) format natively on x64
 bool ConvertToATIxN(  const uint8 *src, ImageFormat srcImageFormat,
 					  uint8 *dst, ImageFormat dstImageFormat,
 					  int width, int height, int srcStride, int dstStride )
 {
-#if 0
-
-	// from rgb(a) to ATIxN
-	if( srcStride != 0 || dstStride != 0 )
+	if ( dstStride != 0 || width <= 0 || height <= 0 )
 		return false;
 
-	// If we're not the right format for the ATI compressor, we bail
-	if ( srcImageFormat != IMAGE_FORMAT_ARGB8888 )
-		return false;
+	int rOfs = 0, gOfs = 1;
+	switch ( srcImageFormat )
+	{
+	case IMAGE_FORMAT_RGBA8888: rOfs = 0; gOfs = 1; break;
+	case IMAGE_FORMAT_BGRA8888:
+	case IMAGE_FORMAT_BGRX8888: rOfs = 2; gOfs = 1; break;
+	case IMAGE_FORMAT_ARGB8888: rOfs = 1; gOfs = 2; break;
+	default: return false;
+	}
 
-	// Define source image parameters and copy the bits into buffer
-	ATI_TC_Texture srcTexture;
-	srcTexture.dwSize = sizeof( srcTexture );
-	srcTexture.dwWidth = width;
-	srcTexture.dwHeight = height;
-	srcTexture.dwPitch = srcStride;
-	srcTexture.format = ATI_TC_FORMAT_ARGB_8888;
-	srcTexture.dwDataSize = ATI_TC_CalculateBufferSize( &srcTexture );
-	srcTexture.pData = (ATI_TC_BYTE*) malloc( srcTexture.dwDataSize );
-	memcpy( srcTexture.pData, src, srcTexture.dwDataSize );
+	const bool bATI2N = ( dstImageFormat == IMAGE_FORMAT_ATI2N );
+	const int rowBytes = ( srcStride > 0 ) ? srcStride : ( width * 4 );
+	const int xBlocks = ( width + 3 ) >> 2;
+	const int yBlocks = ( height + 3 ) >> 2;
+	uint8 *pOut = dst;
 
-	ATI_TC_Texture destTexture;
-	destTexture.dwSize = sizeof( destTexture );
-	destTexture.dwWidth = width;
-	destTexture.dwHeight = height;
-	destTexture.dwPitch = 0;
-	destTexture.format = dstImageFormat == IMAGE_FORMAT_ATI2N ? ATI_TC_FORMAT_ATI2N : ATI_TC_FORMAT_ATI1N;	// Assume it can only be one of these two...
-	destTexture.dwDataSize = ATI_TC_CalculateBufferSize( &destTexture );
-	destTexture.pData = (ATI_TC_BYTE*) dst;
+	for ( int by = 0; by < yBlocks; ++by )
+	{
+		for ( int bx = 0; bx < xBlocks; ++bx )
+		{
+			uint8 chan0[16];
+			uint8 chan1[16];
+			for ( int py = 0; py < 4; ++py )
+			{
+				int sy = MIN( by * 4 + py, height - 1 );
+				const uint8 *pRow = src + sy * rowBytes;
+				for ( int px = 0; px < 4; ++px )
+				{
+					int sx = MIN( bx * 4 + px, width - 1 );
+					const uint8 *pPix = pRow + sx * 4;
+					chan0[py * 4 + px] = pPix[rOfs];
+					chan1[py * 4 + px] = pPix[gOfs];
+				}
+			}
 
-	ATI_TC_ERROR errATI = ATI_TC_ConvertTexture( &srcTexture, &destTexture, NULL, NULL, NULL, NULL );		// Convert it!
-	
-	free( srcTexture.pData );																				// Free temporary buffers
-
-	if ( errATI != ATI_TC_OK )
-		return false;
+			EncodeBC4ChannelBlock( chan0, pOut );
+			pOut += 8;
+			if ( bATI2N )
+			{
+				EncodeBC4ChannelBlock( chan1, pOut );
+				pOut += 8;
+			}
+		}
+	}
 
 	return true;
-#else
-	Assert( 0 );
-	return false;
-#endif
 }
 
 
@@ -1351,8 +1413,11 @@ bool ConvertImageFormat( const uint8 *src, ImageFormat srcImageFormat,
 	{
 		return ConvertToDXT( src, srcImageFormat, dst, dstImageFormat, width, height, srcStride, dstStride );
 	}
-	else if ( ( srcImageFormat == IMAGE_FORMAT_ARGB8888 ) &&									 				// RGBA source and
-			  ( dstImageFormat == IMAGE_FORMAT_ATI1N    || dstImageFormat == IMAGE_FORMAT_ATI2N ) )				// ATI compressed dest
+	else if ( ( srcImageFormat == IMAGE_FORMAT_ARGB8888 ||
+			    srcImageFormat == IMAGE_FORMAT_RGBA8888 ||
+			    srcImageFormat == IMAGE_FORMAT_BGRA8888 ||
+			    srcImageFormat == IMAGE_FORMAT_BGRX8888 ) &&
+			  ( dstImageFormat == IMAGE_FORMAT_ATI1N || dstImageFormat == IMAGE_FORMAT_ATI2N ) )
 	{
 		return ConvertToATIxN( src, srcImageFormat, dst, dstImageFormat, width, height, srcStride, dstStride );
 	}
@@ -1418,17 +1483,27 @@ bool ConvertImageFormat( const uint8 *src, ImageFormat srcImageFormat,
 		}
 		else if ( srcImageFormat == IMAGE_FORMAT_ATI2N )
 		{
-			if ( dstImageFormat == IMAGE_FORMAT_BGRA8888 )
+			if ( dstImageFormat == IMAGE_FORMAT_BGRA8888 || dstImageFormat == IMAGE_FORMAT_BGRX8888 )
 			{
 				ConvertFromATIxN( src, ( BGRA8888_t * )dst, width, height, true );
+				return true;
+			}
+			if ( dstImageFormat == IMAGE_FORMAT_RGBA8888 )
+			{
+				ConvertFromATIxN( src, ( RGBA8888_t * )dst, width, height, true );
 				return true;
 			}
 		}
 		else if ( srcImageFormat == IMAGE_FORMAT_ATI1N )
 		{
-			if ( dstImageFormat == IMAGE_FORMAT_BGRA8888 )
+			if ( dstImageFormat == IMAGE_FORMAT_BGRA8888 || dstImageFormat == IMAGE_FORMAT_BGRX8888 )
 			{
 				ConvertFromATIxN( src, ( BGRA8888_t * )dst, width, height, false );
+				return true;
+			}
+			if ( dstImageFormat == IMAGE_FORMAT_RGBA8888 )
+			{
+				ConvertFromATIxN( src, ( RGBA8888_t * )dst, width, height, false );
 				return true;
 			}
 		}

@@ -1976,6 +1976,16 @@ void GatherSampleStandardLightSSE( SSE_sampleLightOutput_t &out, directlight_t *
 		out.m_flFalloff = MulSIMD( mult, out.m_flFalloff );
 	}
 
+	// Optional distant light culling before expensive shadow raytracing (-culllights)
+	if ( g_flCullLightsThreshold > 0.0f )
+	{
+		float flMaxIntensity = max( dl->light.intensity.x, max( dl->light.intensity.y, dl->light.intensity.z ) );
+		fltx4 estContrib = MulSIMD( MulSIMD( out.m_flFalloff, dot ), ReplicateX4( flMaxIntensity ) );
+		fltx4 aboveThresh = CmpGtSIMD( estContrib, ReplicateX4( g_flCullLightsThreshold ) );
+		if ( !TestSignSIMD( aboveThresh ) )
+			return;
+	}
+
 	// Raytrace for visibility function
 	fltx4 fractionVisible = Four_Ones;
 	TestLine( pos, src, &fractionVisible, static_prop_index_to_ignore);

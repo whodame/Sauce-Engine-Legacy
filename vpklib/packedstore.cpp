@@ -153,12 +153,97 @@ static inline int SkipAllFilesInDir( char const * & pData )
 }
 
 
+struct VPKFastHashSlot_t
+{
+	uint64 m_uHash;
+	const char *m_pExt;
+	const char *m_pDir;
+	const char *m_pName;
+	void *m_pDirNode;
+	CFileHeaderFixedData *m_pHeader;
+};
+
+struct VPKStoreFastIndex_t
+{
+	const CPackedStore *m_pOwner;
+	CUtlVector<VPKFastHashSlot_t> m_Slots;
+	uint32 m_uMask;
+};
+
+static CThreadFastMutex s_VPKFastIndexMutex;
+static CUtlVector<VPKStoreFastIndex_t *> s_VPKFastIndices;
+
+static VPKStoreFastIndex_t *FindVPKFastIndexLocked( const CPackedStore *pOwner )
+{
+	for ( int i = 0; i < s_VPKFastIndices.Count(); ++i )
+	{
+		if ( s_VPKFastIndices[i]->m_pOwner == pOwner )
+			return s_VPKFastIndices[i];
+	}
+	return NULL;
+}
+
+static void DestroyVPKFastIndex( const CPackedStore *pOwner )
+{
+	AUTO_LOCK( s_VPKFastIndexMutex );
+	for ( int i = 0; i < s_VPKFastIndices.Count(); ++i )
+	{
+		if ( s_VPKFastIndices[i]->m_pOwner == pOwner )
+		{
+			delete s_VPKFastIndices[i];
+			s_VPKFastIndices.FastRemove( i );
+			return;
+		}
+	}
+}
+
+static uint64 VPK_HashFileKey64( const char *pExt, const char *pDir, const char *pName )
+{
+	uint64 h = 14695981039346656037ULL;
+	const uint64 kPrime = 1099511628211ULL;
+	for ( const unsigned char *s = (const unsigned char *)pExt; *s; ++s ) { h ^= *s; h *= kPrime; }
+	h ^= 0xFF; h *= kPrime;
+	for ( const unsigned char *s = (const unsigned char *)pDir; *s; ++s ) { h ^= *s; h *= kPrime; }
+	h ^= 0xFE; h *= kPrime;
+	for ( const unsigned char *s = (const unsigned char *)pName; *s; ++s ) { h ^= *s; h *= kPrime; }
+	return h ? h : 1ULL;
+}
+
 CFileHeaderFixedData *CPackedStore::FindFileEntry( char const *pDirname, char const *pBaseName, char const *pExtension, uint8 **pExtBaseOut , uint8 **pNameBaseOut )
 {
 	if ( pExtBaseOut )
 		*pExtBaseOut = NULL;
 	if ( pNameBaseOut )
 		*pNameBaseOut = NULL;
+
+	// O(1) fast hash table lookup path (ABI-safe external index)
+	{
+		AUTO_LOCK( s_VPKFastIndexMutex );
+		VPKStoreFastIndex_t *pIndex = FindVPKFastIndexLocked( this );
+		if ( pIndex && pIndex->m_Slots.Count() > 0 && pIndex->m_uMask > 0 )
+		{
+			uint64 uHash = VPK_HashFileKey64( pExtension, pDirname, pBaseName );
+			uint32 idx = (uint32)( uHash & pIndex->m_uMask );
+			const VPKFastHashSlot_t *pSlots = pIndex->m_Slots.Base();
+			while ( pSlots[idx].m_uHash != 0 )
+			{
+				const VPKFastHashSlot_t &slot = pSlots[idx];
+				if ( slot.m_uHash == uHash &&
+					 !V_strcmp( slot.m_pName, pBaseName ) &&
+					 !V_strcmp( slot.m_pDir, pDirname ) &&
+					 !V_strcmp( slot.m_pExt, pExtension ) )
+				{
+					if ( pExtBaseOut )
+						*pExtBaseOut = (uint8 *)slot.m_pDirNode;
+					if ( pNameBaseOut )
+						*pNameBaseOut = (uint8 *)slot.m_pName;
+					return slot.m_pHeader;
+				}
+				idx = ( idx + 1 ) & pIndex->m_uMask;
+			}
+			return NULL;
+		}
+	}
 
 	int nExtensionHash = HashString( pExtension ) % PACKEDFILE_EXT_HASH_SIZE;
 	CFileExtensionData const *pExt = m_pExtensionData[nExtensionHash].FindNamedNodeCaseSensitive( pExtension );
@@ -228,10 +313,13 @@ void CPackedStore::Init( void )
 void CPackedStore::BuildHashTables( void )
 {
 	m_nHighestChunkFileIndex = -1;
+	DestroyVPKFastIndex( this );
 	for( int i = 0; i < ARRAYSIZE( m_pExtensionData ) ; i++ )
 	{
 		m_pExtensionData[i].Purge();
 	}
+
+	int nTotalFiles = 0;
 	char const *pData = reinterpret_cast< char const *>( DirectoryData() );
 	while( *pData )
 	{
@@ -248,11 +336,66 @@ void CPackedStore::BuildHashTables( void )
 			CFileDirectoryData *pNewDir = new CFileDirectoryData;
 			pNewDir->m_Name = pData;
 			pNewExt->m_pDirectoryHashTable[nDirHash].AddToHead( pNewDir );
-			int nDirChunk = SkipAllFilesInDir( pData );
-			m_nHighestChunkFileIndex = MAX( m_nHighestChunkFileIndex, nDirChunk );
+			pData += 1 + strlen( pData );
+			while ( *pData )
+			{
+				++nTotalFiles;
+				int nChunk = SkipFile( pData );
+				m_nHighestChunkFileIndex = MAX( m_nHighestChunkFileIndex, nChunk );
+			}
+			pData++;
 		}
 		// step past \0
 		pData++;
+	}
+
+	// Build O(1) open-addressed FNV-1a 64-bit lookup table (load factor <= 0.5)
+	if ( nTotalFiles > 0 )
+	{
+		uint32 uCap = 64;
+		while ( uCap < (uint32)( nTotalFiles * 2 ) )
+			uCap <<= 1;
+
+		VPKStoreFastIndex_t *pIndex = new VPKStoreFastIndex_t;
+		pIndex->m_pOwner = this;
+		pIndex->m_Slots.SetCount( (int)uCap );
+		memset( pIndex->m_Slots.Base(), 0, uCap * sizeof( VPKFastHashSlot_t ) );
+		pIndex->m_uMask = uCap - 1;
+		VPKFastHashSlot_t *pSlots = pIndex->m_Slots.Base();
+
+		for ( int e = 0; e < ARRAYSIZE( m_pExtensionData ); ++e )
+		{
+			for ( CFileExtensionData *pExt = m_pExtensionData[e].m_pHead; pExt; pExt = pExt->m_pNext )
+			{
+				for ( int d = 0; d < PACKEDFILE_DIR_HASH_SIZE; ++d )
+				{
+					for ( CFileDirectoryData *pDir = pExt->m_pDirectoryHashTable[d].m_pHead; pDir; pDir = pDir->m_pNext )
+					{
+						const char *pScan = pDir->m_Name;
+						pScan += 1 + strlen( pScan );
+						while ( *pScan )
+						{
+							const char *pName = pScan;
+							CFileHeaderFixedData *pHdr = (CFileHeaderFixedData *)( pName + 1 + strlen( pName ) );
+							uint64 uHash = VPK_HashFileKey64( pExt->m_Name, pDir->m_Name, pName );
+							uint32 idx = (uint32)( uHash & pIndex->m_uMask );
+							while ( pSlots[idx].m_uHash != 0 )
+								idx = ( idx + 1 ) & pIndex->m_uMask;
+							pSlots[idx].m_uHash = uHash;
+							pSlots[idx].m_pExt = pExt->m_Name;
+							pSlots[idx].m_pDir = pDir->m_Name;
+							pSlots[idx].m_pName = pName;
+							pSlots[idx].m_pDirNode = pDir;
+							pSlots[idx].m_pHeader = pHdr;
+							SkipFile( pScan );
+						}
+					}
+				}
+			}
+		}
+
+		AUTO_LOCK( s_VPKFastIndexMutex );
+		s_VPKFastIndices.AddToTail( pIndex );
 	}
 }
 
@@ -456,6 +599,7 @@ void CPackedStore::GetDataFileName( char *pchFileNameOut, int cchFileNameOut, in
 
 CPackedStore::~CPackedStore( void )
 {
+	DestroyVPKFastIndex( this );
 	for( int i = 0; i < ARRAYSIZE( m_pExtensionData ) ; i++ )
 	{
 		m_pExtensionData[i].Purge();

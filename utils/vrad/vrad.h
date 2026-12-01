@@ -286,6 +286,10 @@ extern bool			g_bDumpPropLightmaps;
 extern float g_flSkySampleScale;								// extra sampling factor for indirect light
 
 extern bool g_bLargeDispSampleRadius;
+extern float g_flAOScale;
+extern int g_nAOSamples;
+extern float g_flAODist;
+extern float g_flCullLightsThreshold;
 extern bool g_bStaticPropPolys;
 extern bool g_bTextureShadows;
 extern bool g_bShowStaticPropNormals;

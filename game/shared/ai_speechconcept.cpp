@@ -15,9 +15,9 @@
 #include "sceneentity.h"
 #endif
 
-#include "engine/ienginesound.h"
-#include "keyvalues.h"
-#include "ai_criteria.h"
+#include "engine/IEngineSound.h"
+#include "KeyValues.h"
+#include "AI_Criteria.h"
 #include "isaverestore.h"
 
 

@@ -44,10 +44,8 @@ public:
 
     // Required for C++20
     // Doesn't work on GCC
-#ifndef LINUX
-#if _MSVC_LANG >= 202002L
+#if defined(_MSVC_LANG) && _MSVC_LANG >= 202002L
     constexpr float2_raw(float _x, float _y) : x(_x), y(_y) {}
-#endif
 #endif
     float2_raw() = default;
 
@@ -111,10 +109,8 @@ public:
 
     // Required for C++20
     // Doesn't work on GCC
-#ifndef LINUX
-#if _MSVC_LANG >= 202002L
+#if defined(_MSVC_LANG) && _MSVC_LANG >= 202002L
     constexpr float3_raw(float _x, float _y, float _z) : x(_x), y(_y), z(_z) {}
-#endif
 #endif
     float3_raw() = default;
 

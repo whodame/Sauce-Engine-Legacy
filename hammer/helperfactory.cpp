@@ -55,6 +55,7 @@ static HelperFactoryMap_t HelperFactoryMap[] =
 	"keyframe", CMapKeyFrame::CreateMapKeyFrame,			// Autonames when cloned and draws lines to the next keyframe.
 	"decal", CMapDecal::CreateMapDecal,						// Decal that automatically attaches to nearby faces.
 	"wirebox", CMapAlignedBox::Create,						// Wireframe box that can extract its mins & maxs.
+	"obb", CMapAlignedBox::Create,							// Oriented/wireframe bounding box helper (L4D2/CS:GO/Strata FGD).
 	"line", CMapLine::Create,								// Line drawn between any two entities.
 	"nodelink", CMapLine::Create,							// Line drawn between any two navigation nodes.
 	"lightcone", CMapLightCone::Create,						// Faceted cone showing light angles and falloff.

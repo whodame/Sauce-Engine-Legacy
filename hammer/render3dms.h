@@ -37,7 +37,7 @@
 //
 // Maximum number of hits that can be returned by ObjectsAt.
 //
-#define MAX_PICK_HITS			512
+#define MAX_PICK_HITS			4096
 
 
 class BoundBox;
@@ -235,6 +235,9 @@ protected:
 	void RenderTree( CMapWorld *pWorld );
     void RenderPointsAndPortals(void);
 	void RenderWorldAxes();
+	void Render2DSkybox( CMapWorld *pWorld );
+	void Render3DGrid( CMapDoc *pDoc );
+	void ApplyEditorFog( CMapWorld *pWorld );
 	void RenderTranslucentObjects( void );
 
 	// Utility functions.
@@ -274,6 +277,8 @@ protected:
 	CUtlPriorityQueue<TranslucentObjects_t> m_TranslucentRenderObjects;				// List of objects to render after all the other objects.
 
 	IMaterial* m_pVertexColor[2];		// for selecting actual textures
+	char m_szCachedSkyName[MAX_PATH];
+	IMaterial* m_pSkyMaterials[6];
 
 	bool m_bLightingPreview;
 

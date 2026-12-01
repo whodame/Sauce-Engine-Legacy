@@ -441,6 +441,7 @@ bool GetVTFPreload360Data( const char *pDebugName, CUtlBuffer &fileBufferIn, CUt
 // version number for the disk texture cache
 #define VTF_MAJOR_VERSION 7
 #define VTF_MINOR_VERSION 5
+#define VTF_MINOR_VERSION_7_6 6
 
 //-----------------------------------------------------------------------------
 // !!!!CRITICAL!!!! BEFORE YOU CHANGE THE FORMAT
@@ -658,6 +659,24 @@ struct TextureStreamSettings_t
 
 	uint8 m_reserved0;
 	uint8 m_reserved1;
+};
+
+// VTF v7.6 Auxiliary Compression resource ('A','X','C')
+// Compatible with Strata Source / VTFLib v7.6:
+//   uint32 auxCompressionLength  (size of remaining AXC payload in bytes)
+//   uint16 auxCompressionLevel   (0 = uncompressed, 1..9 = DEFLATE level)
+//   uint16 auxCompressionMethod  (0 or 8 = DEFLATE/ZLIB, 93 = ZSTD)
+//   followed by uint32 compressedSizes[mipCount * frameCount * faceCount]
+#define VTF_RSRC_AUX_COMPRESSION ( MK_VTF_RSRC_ID( 'A', 'X', 'C' ) )
+#define VTF_AUX_COMPRESSION_METHOD_DEFLATE 0
+#define VTF_AUX_COMPRESSION_METHOD_DEFLATE_ALT 8
+#define VTF_AUX_COMPRESSION_METHOD_ZSTD 93
+
+struct VTFResourceAuxCompression_t
+{
+	uint32 m_nLength;
+	uint16 m_nLevel;
+	uint16 m_nMethod;
 };
 
 #pragma pack()

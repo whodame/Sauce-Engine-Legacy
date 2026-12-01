@@ -3890,6 +3890,7 @@ void CModelRender::StaticPropColorMeshCallback( void *pContext, const void *pDat
 	HardwareVerts::FileHeader_t *pVhvHdr;
 	byte *pOriginalData = NULL;
 	int numLightingComponents = 1;
+	int nFileVertexSize = 0;
 	CUtlVector<unsigned char> stagingBuf;
 
 	if ( asyncStatus != FSASYNC_OK )
@@ -3921,7 +3922,7 @@ void CModelRender::StaticPropColorMeshCallback( void *pContext, const void *pDat
 	}
 
 	pVhvHdr = (HardwareVerts::FileHeader_t *)pData;
-	int nFileVertexSize = (int)pVhvHdr->m_nVertexSize;
+	nFileVertexSize = (int)pVhvHdr->m_nVertexSize;
 	numLightingComponents = ( pStaticPropContext->m_pColorMeshData->m_nLightingComponents == 3 ) ? 3 : 1;
 
 	int startMesh;
@@ -3962,17 +3963,19 @@ void CModelRender::StaticPropColorMeshCallback( void *pContext, const void *pDat
 #ifdef DX_TO_GL_ABSTRACTION
 			stagingBuf.EnsureCount( nTotalOutBytes );
 			unsigned char *pTmp = stagingBuf.Base();
-			for ( int i=0; i < (numVertexes * numLightingComponents ); i++ )
+			V_memcpy( pTmp, pIn, nTotalOutBytes );
+			if ( numLightingComponents == 3 && nFileVertexSize >= 12 && r_staticprop_csgo_sun_recombine.GetBool() )
 			{
-				unsigned char red = *pIn++;
-				unsigned char green = *pIn++;
-				unsigned char blue = *pIn++;
-				*pTmp++ = blue;
-				*pTmp++ = green;
-				*pTmp++ = red;
-				*pTmp++ = *pIn++; // Alpha goes straight across
+				RecombineCSGOStaticPropSun( pTmp, numVertexes );
 			}
-			pUploadSrc = stagingBuf.Base();
+			for ( int i = 0; i < ( numVertexes * numLightingComponents ); i++ )
+			{
+				unsigned char *c = pTmp + i * 4;
+				unsigned char tmp = c[0];
+				c[0] = c[2];
+				c[2] = tmp;
+			}
+			pUploadSrc = pTmp;
 #else
 			if ( numLightingComponents == 3 && nFileVertexSize >= 12 && r_staticprop_csgo_sun_recombine.GetBool() )
 			{
@@ -4000,6 +4003,15 @@ void CModelRender::StaticPropColorMeshCallback( void *pContext, const void *pDat
 			{
 				RecombineCSGOStaticPropSun( pTmp, numVertexes );
 			}
+#ifdef DX_TO_GL_ABSTRACTION
+			for ( int i = 0; i < ( numVertexes * numLightingComponents ); i++ )
+			{
+				unsigned char *c = pTmp + i * 4;
+				unsigned char tmp = c[0];
+				c[0] = c[2];
+				c[2] = tmp;
+			}
+#endif
 			pUploadSrc = pTmp;
 		}
 		else if ( nFileVertexSize == 4 && numLightingComponents == 3 )
@@ -4011,9 +4023,16 @@ void CModelRender::StaticPropColorMeshCallback( void *pContext, const void *pDat
 			{
 				const unsigned char *pSrc = pIn + i * 4;
 				unsigned char *pDst = pTmp + i * 12;
+#ifdef DX_TO_GL_ABSTRACTION
+				unsigned char swapped[4] = { pSrc[2], pSrc[1], pSrc[0], pSrc[3] };
+				V_memcpy( pDst + 0, swapped, 4 );
+				V_memcpy( pDst + 4, swapped, 4 );
+				V_memcpy( pDst + 8, swapped, 4 );
+#else
 				V_memcpy( pDst + 0, pSrc, 4 );
 				V_memcpy( pDst + 4, pSrc, 4 );
 				V_memcpy( pDst + 8, pSrc, 4 );
+#endif
 			}
 			pUploadSrc = pTmp;
 		}
@@ -4502,7 +4521,11 @@ bool CModelRender::UpdateStaticPropColorData( IHandleEntity *pProp, ModelInstanc
 							{
 								int nVertIndex = pMesh->vertexoffset + pMeshGroup->m_pGroupIndexToMeshIndex[i];
 								Assert( nVertIndex < pModel->numvertices );
+#ifdef DX_TO_GL_ABSTRACTION
+								unsigned char bgra[4] = { tmpLightingMem[nVertIndex].r, tmpLightingMem[nVertIndex].g, tmpLightingMem[nVertIndex].b, 255 };
+#else
 								unsigned char bgra[4] = { tmpLightingMem[nVertIndex].b, tmpLightingMem[nVertIndex].g, tmpLightingMem[nVertIndex].r, 255 };
+#endif
 								unsigned char *pDst = pOut + i * 12;
 								V_memcpy( pDst + 0, bgra, 4 );
 								V_memcpy( pDst + 4, bgra, 4 );

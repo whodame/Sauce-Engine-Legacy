@@ -193,12 +193,19 @@ ClusterMerge
 Merges the portal visibility for a leaf
 ===============
 */
+#ifdef _WIN32
+static volatile LONG g_lTotalVis = 0;
+#else
+static volatile int32 g_lTotalVis = 0;
+#endif
+
 void ClusterMerge (int clusternum)
 {
 	leaf_t		*leaf;
-//	byte		portalvector[MAX_PORTALS/8];
-	byte		portalvector[MAX_PORTALS/4];      // 4 because portal bytes is * 2
-	byte		uncompressed[MAX_MAP_LEAFS/8];
+	CUtlMemory<byte> portalvectorMem( 0, max( portalbytes, 16 ) );
+	CUtlMemory<byte> uncompressedMem( 0, max( leafbytes, 16 ) );
+	byte		*portalvector = portalvectorMem.Base();
+	byte		*uncompressed = uncompressedMem.Base();
 	int			i, j;
 	int			numvis;
 	portal_t	*p;
@@ -236,7 +243,16 @@ void ClusterMerge (int clusternum)
 	memcpy (uncompressedvis + clusternum*leafbytes, uncompressed, leafbytes);
 
 	qprintf ("cluster %4i : %4i visible\n", clusternum, numvis);
-	totalvis += numvis;
+#ifdef _WIN32
+	InterlockedExchangeAdd( &g_lTotalVis, numvis );
+#else
+	__sync_fetch_and_add( &g_lTotalVis, numvis );
+#endif
+}
+
+static void ClusterMergeThread( int iThread, int clusternum )
+{
+	ClusterMerge( clusternum );
 }
 
 static int CompressAndCrosscheckClusterVis( int clusternum )
@@ -345,12 +361,11 @@ void CalcVis (void)
 	CalcPortalVis ();
 
 	//
-	// assemble the leaf vis lists by oring the portal lists
+	// assemble the leaf vis lists by oring the portal lists (parallelized)
 	//
-	for ( i = 0; i < portalclusters; i++ )
-	{
-		ClusterMerge( i );
-	}
+	g_lTotalVis = 0;
+	RunThreadsOnIndividual( portalclusters, true, ClusterMergeThread );
+	totalvis = (int)g_lTotalVis;
 
 	int count = 0;
 	// Now crosscheck each leaf's vis and compress

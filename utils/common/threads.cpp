@@ -37,9 +37,18 @@ public:
 CRunThreadsData g_RunThreadsData[MAX_THREADS];
 
 
-int		dispatch;
+#ifdef _WIN32
+volatile LONG	dispatch;
+#else
+volatile int32	dispatch;
+#endif
 int		workcount;
 qboolean		pacifier;
+#ifdef _WIN32
+static volatile LONG s_lastPacifierTick = -1;
+#else
+static volatile int32 s_lastPacifierTick = -1;
+#endif
 
 qboolean	threaded;
 bool g_bLowPriorityThreads = false;
@@ -56,23 +65,33 @@ GetThreadWork
 */
 int	GetThreadWork (void)
 {
-	int	r;
-
-	ThreadLock ();
-
-	if (dispatch == workcount)
-	{
-		ThreadUnlock ();
+#ifdef _WIN32
+	LONG r = InterlockedIncrement( &dispatch ) - 1;
+#else
+	int32 r = __sync_fetch_and_add( &dispatch, 1 );
+#endif
+	if ( r >= workcount )
 		return -1;
+
+	if ( pacifier && workcount > 0 )
+	{
+#ifdef _WIN32
+		LONG tick = (LONG)( ( (int64)r * 40 ) / workcount );
+		LONG prev = s_lastPacifierTick;
+		if ( tick > prev && InterlockedCompareExchange( &s_lastPacifierTick, tick, prev ) == prev )
+#else
+		int32 tick = (int32)( ( (int64)r * 40 ) / workcount );
+		int32 prev = s_lastPacifierTick;
+		if ( tick > prev && __sync_val_compare_and_swap( &s_lastPacifierTick, prev, tick ) == prev )
+#endif
+		{
+			ThreadLock();
+			UpdatePacifier( (float)r / (float)workcount );
+			ThreadUnlock();
+		}
 	}
 
-	UpdatePacifier( (float)dispatch / workcount );
-
-	r = dispatch;
-	dispatch++;
-	ThreadUnlock ();
-
-	return r;
+	return (int)r;
 }
 
 
@@ -266,6 +285,7 @@ void RunThreadsOn( int workcnt, qboolean showpacifier, RunThreadsFn fn, void *pU
 
 	start = Plat_FloatTime();
 	dispatch = 0;
+	s_lastPacifierTick = -1;
 	workcount = workcnt;
 	StartPacifier("");
 	pacifier = showpacifier;

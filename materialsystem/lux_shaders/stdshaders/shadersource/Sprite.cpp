@@ -96,23 +96,23 @@ SHADER_INIT_PARAMS()
 	if (IsDefined(SpriteOrientation))
 	{
 		const char* ccOrientationString = GetString(SpriteOrientation);
-		if (stricmp(ccOrientationString, "parallel_upright") == 0)
+		if (V_stricmp(ccOrientationString, "parallel_upright") == 0)
 		{
 			SetInt(SpriteOrientation, SPR_VP_PARALLEL_UPRIGHT);
 		}
-		else if (stricmp(ccOrientationString, "facing_upright") == 0)
+		else if (V_stricmp(ccOrientationString, "facing_upright") == 0)
 		{
 			SetInt(SpriteOrientation, SPR_FACING_UPRIGHT);
 		}
-		else if (stricmp(ccOrientationString, "vp_parallel") == 0)
+		else if (V_stricmp(ccOrientationString, "vp_parallel") == 0)
 		{
 			SetInt(SpriteOrientation, SPR_VP_PARALLEL);
 		}
-		else if (stricmp(ccOrientationString, "oriented") == 0)
+		else if (V_stricmp(ccOrientationString, "oriented") == 0)
 		{
 			SetInt(SpriteOrientation, SPR_ORIENTED);
 		}
-		else if (stricmp(ccOrientationString, "vp_parallel_oriented") == 0)
+		else if (V_stricmp(ccOrientationString, "vp_parallel_oriented") == 0)
 		{
 			SetInt(SpriteOrientation, SPR_VP_PARALLEL_ORIENTED);
 		}

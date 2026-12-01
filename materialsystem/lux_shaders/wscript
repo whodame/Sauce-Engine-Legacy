@@ -11,11 +11,7 @@ def options(opt):
 	return
 
 def configure(conf):
-	conf.env.append_unique('DEFINES', [
-		'STDSHADER_DX9_DLL_EXPORT',
-		'FAST_MATERIALVAR_ACCESS',
-		'GAME_SHADER_DLL',
-	])
+	return
 
 def build(bld):
 	# LUX-Shaders requires Direct3D 9 Shader Model 3.0 (native Windows D3D9 or DXVK)
@@ -64,6 +60,7 @@ def build(bld):
 		'stdshaders/shadersource/UnlitGeneric.cpp',
 		'stdshaders/shadersource/UnlitTwoTexture.cpp',
 		'stdshaders/shadersource/VertexLitGeneric.cpp',
+		'stdshaders/shadersource/PBR.cpp',
 		'stdshaders/shadersource/WorldVertexTransition.cpp',
 		'stdshaders/shadersource/DecalModulate.cpp',
 		'stdshaders/shadersource/Cloud.cpp',

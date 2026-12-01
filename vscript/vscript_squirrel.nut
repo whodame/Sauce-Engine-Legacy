@@ -101,6 +101,127 @@ function SimpleSpline( f )
 	return 3.0 * ff - 2.0 * ff * f;
 }
 
+function SmoothStep( edge0, edge1, x )
+{
+	local t = clamp( ( x - edge0 ) / ( edge1 - edge0 ), 0.0, 1.0 );
+	return t * t * ( 3.0 - 2.0 * t );
+}
+
+function Sign( x )
+{
+	if ( x > 0 ) return 1;
+	if ( x < 0 ) return -1;
+	return 0;
+}
+
+function Deg2Rad( deg )
+{
+	return deg * 0.017453292519943295;
+}
+
+function Rad2Deg( rad )
+{
+	return rad * 57.29577951308232;
+}
+
+function WrapAngle( deg )
+{
+	local a = deg % 360.0;
+	if ( a > 180.0 ) a -= 360.0;
+	if ( a < -180.0 ) a += 360.0;
+	return a;
+}
+
+function StringStartsWith( str, prefix )
+{
+	if ( prefix.len() > str.len() ) return false;
+	return str.slice( 0, prefix.len() ) == prefix;
+}
+
+function StringEndsWith( str, suffix )
+{
+	if ( suffix.len() > str.len() ) return false;
+	return str.slice( str.len() - suffix.len() ) == suffix;
+}
+
+function StringTrim( str )
+{
+	local s = 0;
+	local e = str.len();
+	while ( s < e && ( str[s] == ' ' || str[s] == '\t' || str[s] == '\r' || str[s] == '\n' ) ) s++;
+	while ( e > s && ( str[e - 1] == ' ' || str[e - 1] == '\t' || str[e - 1] == '\r' || str[e - 1] == '\n' ) ) e--;
+	return str.slice( s, e );
+}
+
+function StringSplit( str, sep )
+{
+	local out = [];
+	if ( sep.len() == 0 ) { out.append( str ); return out; }
+	local pos = 0;
+	while ( true )
+	{
+		local idx = str.find( sep, pos );
+		if ( idx == null )
+		{
+			out.append( str.slice( pos ) );
+			break;
+		}
+		out.append( str.slice( pos, idx ) );
+		pos = idx + sep.len();
+	}
+	return out;
+}
+
+function StringReplace( str, fromStr, toStr )
+{
+	if ( fromStr.len() == 0 ) return str;
+	local parts = StringSplit( str, fromStr );
+	local out = "";
+	for ( local i = 0; i < parts.len(); i++ )
+	{
+		if ( i > 0 ) out += toStr;
+		out += parts[i];
+	}
+	return out;
+}
+
+function TableKeys( tbl )
+{
+	local out = [];
+	foreach ( k, _ in tbl ) out.append( k );
+	return out;
+}
+
+function TableValues( tbl )
+{
+	local out = [];
+	foreach ( _, v in tbl ) out.append( v );
+	return out;
+}
+
+function TableMerge( dst, src )
+{
+	foreach ( k, v in src ) dst[k] <- v;
+	return dst;
+}
+
+function ArrayFilter( arr, fn )
+{
+	local out = [];
+	foreach ( v in arr )
+	{
+		if ( fn( v ) ) out.append( v );
+	}
+	return out;
+}
+
+function ArrayMap( arr, fn )
+{
+	local out = [];
+	foreach ( v in arr ) out.append( fn( v ) );
+	return out;
+}
+
 function printl( text )
 {
 	return print(text + "\n");

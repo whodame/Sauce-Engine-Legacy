@@ -150,7 +150,10 @@ CMDLPicker::CMDLPicker( vgui::Panel *pParent, int nFlags ) :
 
 		// ground
 		Button *pSelectProbe = (Button*)m_pRenderPage->FindChildByName( "ChooseLightProbe" );
-		pSelectProbe->AddActionSignalTarget( this );
+		if ( pSelectProbe )
+		{
+			pSelectProbe->AddActionSignalTarget( this );
+		}
 	}
 
 	if ( nFlags & PAGE_SEQUENCES )
@@ -201,14 +204,23 @@ CMDLPicker::CMDLPicker( vgui::Panel *pParent, int nFlags ) :
 		m_pInfoPage->LoadControlSettingsAndUserConfig( "resource/mdlpickerinfo.res" );
 
 		CheckButton * pTempCheck = (CheckButton *)m_pInfoPage->FindChildByName( "PhysicsObject" );
-		pTempCheck->SetDisabledFgColor1( pTempCheck->GetFgColor());
-		pTempCheck->SetDisabledFgColor2( pTempCheck->GetFgColor());
+		if ( pTempCheck )
+		{
+			pTempCheck->SetDisabledFgColor1( pTempCheck->GetFgColor());
+			pTempCheck->SetDisabledFgColor2( pTempCheck->GetFgColor());
+		}
 		pTempCheck = (CheckButton *)m_pInfoPage->FindChildByName( "StaticObject" );
-		pTempCheck->SetDisabledFgColor1( pTempCheck->GetFgColor());
-		pTempCheck->SetDisabledFgColor2( pTempCheck->GetFgColor());
+		if ( pTempCheck )
+		{
+			pTempCheck->SetDisabledFgColor1( pTempCheck->GetFgColor());
+			pTempCheck->SetDisabledFgColor2( pTempCheck->GetFgColor());
+		}
 		pTempCheck = (CheckButton *)m_pInfoPage->FindChildByName( "DynamicObject" );
-		pTempCheck->SetDisabledFgColor1( pTempCheck->GetFgColor());
-		pTempCheck->SetDisabledFgColor2( pTempCheck->GetFgColor());
+		if ( pTempCheck )
+		{
+			pTempCheck->SetDisabledFgColor1( pTempCheck->GetFgColor());
+			pTempCheck->SetDisabledFgColor2( pTempCheck->GetFgColor());
+		}
 
 		m_pPropDataList = new vgui::ListPanel( m_pInfoPage, "PropData" );
 		m_pPropDataList->AddColumnHeader( 0, "key", "key", 250, ListPanel::COLUMN_FIXEDSIZE );		
@@ -234,9 +246,9 @@ CMDLPicker::CMDLPicker( vgui::Panel *pParent, int nFlags ) :
 
 		TextEntry	*pTempValue;
 		pTempValue = ( TextEntry * )m_pScreenCapsPage->FindChildByName( "WidthText" );
-		pTempValue->SetText( "256" );
+		if ( pTempValue ) pTempValue->SetText( "256" );
 		pTempValue = ( TextEntry * )m_pScreenCapsPage->FindChildByName( "HeightText" );
-		pTempValue->SetText( "256" );
+		if ( pTempValue ) pTempValue->SetText( "256" );
 
 //		not sure why this doesn't work
 //		m_pBackgroundColor = ( CColorPickerButton * )m_pScreenCapsPage->FindChildByName( "BackgroundColor" );
@@ -244,18 +256,18 @@ CMDLPicker::CMDLPicker( vgui::Panel *pParent, int nFlags ) :
 
 		Label *m_pOutputDirectory;
 		m_pOutputDirectory = ( Label * )m_pScreenCapsPage->FindChildByName( "OutputDirectory" );
-		m_pOutputDirectory->SetText( "c:\\" );
+		if ( m_pOutputDirectory ) m_pOutputDirectory->SetText( "c:\\" );
 
 		Button *pSelectProbe = ( Button * )m_pScreenCapsPage->FindChildByName( "Capture" );
-		pSelectProbe->AddActionSignalTarget( this );
+		if ( pSelectProbe ) pSelectProbe->AddActionSignalTarget( this );
 		pSelectProbe = ( Button * )m_pScreenCapsPage->FindChildByName( "OutputDirectorySelect" );
-		pSelectProbe->AddActionSignalTarget( this );
+		if ( pSelectProbe ) pSelectProbe->AddActionSignalTarget( this );
 		pSelectProbe = ( Button * )m_pScreenCapsPage->FindChildByName( "SaveCaps" );
-		pSelectProbe->AddActionSignalTarget( this );
+		if ( pSelectProbe ) pSelectProbe->AddActionSignalTarget( this );
 		pSelectProbe = ( Button * )m_pScreenCapsPage->FindChildByName( "RestoreCaps" );
-		pSelectProbe->AddActionSignalTarget( this );
+		if ( pSelectProbe ) pSelectProbe->AddActionSignalTarget( this );
 		pSelectProbe = ( Button * )m_pScreenCapsPage->FindChildByName( "GenerateBackpackIcons" );
-		pSelectProbe->AddActionSignalTarget( this );
+		if ( pSelectProbe ) pSelectProbe->AddActionSignalTarget( this );
 	}
 
 	// Load layout settings; has to happen before pinning occurs in code
@@ -297,33 +309,51 @@ void CMDLPicker::RefreshRenderSettings()
 
 	// ground
 	pToggle = (vgui::CheckButton*)m_pRenderPage->FindChildByName("NoGround");
-	pToggle->AddActionSignalTarget( this );
-	m_pMDLPreview->SetGroundGrid( !pToggle->IsSelected() );
+	if ( pToggle )
+	{
+		pToggle->AddActionSignalTarget( this );
+		m_pMDLPreview->SetGroundGrid( !pToggle->IsSelected() );
+	}
 	
 	// collision
 	pToggle = (vgui::CheckButton*)m_pRenderPage->FindChildByName("Collision");
-	pToggle->AddActionSignalTarget( this );
-	m_pMDLPreview->SetCollsionModel( pToggle->IsSelected() );
+	if ( pToggle )
+	{
+		pToggle->AddActionSignalTarget( this );
+		m_pMDLPreview->SetCollsionModel( pToggle->IsSelected() );
+	}
 
 	// wireframe
 	pToggle = (vgui::CheckButton*)m_pRenderPage->FindChildByName("Wireframe");
-	pToggle->AddActionSignalTarget( this );
-	m_pMDLPreview->SetWireFrame( pToggle->IsSelected() );
+	if ( pToggle )
+	{
+		pToggle->AddActionSignalTarget( this );
+		m_pMDLPreview->SetWireFrame( pToggle->IsSelected() );
+	}
 
 	// lockview
 	pToggle = (vgui::CheckButton*)m_pRenderPage->FindChildByName("LockView");
-	pToggle->AddActionSignalTarget( this );
-	m_pMDLPreview->SetLockView( pToggle->IsSelected() );
+	if ( pToggle )
+	{
+		pToggle->AddActionSignalTarget( this );
+		m_pMDLPreview->SetLockView( pToggle->IsSelected() );
+	}
 
 	// look at camera
 	pToggle = (vgui::CheckButton*)m_pRenderPage->FindChildByName("LookAtCamera");
-	pToggle->AddActionSignalTarget( this );
-	m_pMDLPreview->SetLookAtCamera( pToggle->IsSelected() );
+	if ( pToggle )
+	{
+		pToggle->AddActionSignalTarget( this );
+		m_pMDLPreview->SetLookAtCamera( pToggle->IsSelected() );
+	}
 
 	// thumbnail safe zone
 	pToggle = (vgui::CheckButton*)m_pRenderPage->FindChildByName("ThumbnailSafeZone");
-	pToggle->AddActionSignalTarget( this );
-	m_pMDLPreview->SetThumbnailSafeZone( pToggle->IsSelected() );
+	if ( pToggle )
+	{
+		pToggle->AddActionSignalTarget( this );
+		m_pMDLPreview->SetThumbnailSafeZone( pToggle->IsSelected() );
+	}
 }
 
 

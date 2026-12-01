@@ -211,7 +211,7 @@ CMaterialCache::~CMaterialCache(void)
 {
 	if (m_pCache != NULL)
 	{
-		delete m_pCache;
+		delete[] m_pCache;
 	}
 }
 
@@ -227,14 +227,14 @@ bool CMaterialCache::Create(int nMaxEntries)
 
 	if (m_pCache != NULL)
 	{
-		delete m_pCache;
+		delete[] m_pCache;
 		m_pCache = NULL;
 		m_nMaxEntries = 0;
 	}
 
 	if (nMaxEntries <= 0)
 	{
-		nMaxEntries = 500;
+		nMaxEntries = 2048;
 	}
 
 	m_pCache = new MaterialCacheEntry_t[nMaxEntries];
@@ -302,14 +302,25 @@ void CMaterialCache::AddMaterial(CMaterial *pMaterial)
 {
 	if (pMaterial != NULL)
 	{
-		Assert(m_nEntries < m_nMaxEntries);
-
-		if (m_nEntries < m_nMaxEntries)
+		if (m_nEntries >= m_nMaxEntries)
 		{
-			m_pCache[m_nEntries].pMaterial = pMaterial;
-			m_pCache[m_nEntries].nRefCount = 1;
-			m_nEntries++;
+			int nNewMax = (m_nMaxEntries > 0) ? (m_nMaxEntries * 2) : 2048;
+			MaterialCacheEntry_t *pNewCache = new MaterialCacheEntry_t[nNewMax];
+			if (!pNewCache)
+				return;
+			memset(pNewCache, 0, sizeof(pNewCache[0]) * nNewMax);
+			if (m_pCache && m_nEntries > 0)
+			{
+				memcpy(pNewCache, m_pCache, sizeof(m_pCache[0]) * m_nEntries);
+			}
+			delete[] m_pCache;
+			m_pCache = pNewCache;
+			m_nMaxEntries = nNewMax;
 		}
+
+		m_pCache[m_nEntries].pMaterial = pMaterial;
+		m_pCache[m_nEntries].nRefCount = 1;
+		m_nEntries++;
 	}
 }
 
@@ -734,7 +745,11 @@ void CMaterial::Reload( bool bFullReload )
 
 	m_nWidth = width;
 	m_nHeight = height;
-	m_TranslucentBaseTexture = translucentBaseTexture; 
+	// Only treat preview as translucent when the material explicitly requests alpha blending/testing
+	bool bUsesAlpha = m_pMaterial->GetMaterialVarFlag( MATERIAL_VAR_TRANSLUCENT ) ||
+					  m_pMaterial->GetMaterialVarFlag( MATERIAL_VAR_ALPHATEST ) ||
+					  m_pMaterial->GetMaterialVarFlag( MATERIAL_VAR_ADDITIVE );
+	m_TranslucentBaseTexture = translucentBaseTexture && bUsesAlpha;
 
 	// Find the keywords for this material from the vmt file.
 	bool bFound;
@@ -1090,7 +1105,11 @@ bool CMaterial::LoadMaterialHeader( IMaterial *pMat )
 
 	m_nWidth = width;
 	m_nHeight = height;
-	m_TranslucentBaseTexture = translucentBaseTexture; 
+	// Only treat preview as translucent when the material explicitly requests alpha blending/testing
+	bool bUsesAlpha = pMat->GetMaterialVarFlag( MATERIAL_VAR_TRANSLUCENT ) ||
+					  pMat->GetMaterialVarFlag( MATERIAL_VAR_ALPHATEST ) ||
+					  pMat->GetMaterialVarFlag( MATERIAL_VAR_ADDITIVE );
+	m_TranslucentBaseTexture = translucentBaseTexture && bUsesAlpha;
 
 	// Find the keywords for this material from the vmt file.
 	bool bFound;
@@ -1194,7 +1213,7 @@ int CMaterial::GetImageDataRGBA(void *pImageRGBA)
 		src = (unsigned char *)m_pData;
 		dst = (unsigned char *)pImageRGBA;
 
-		while (src < (unsigned char *)m_pData + m_nWidth * m_nHeight * 4);	
+		while (src < (unsigned char *)m_pData + m_nWidth * m_nHeight * 4)
 		{
 			dst[0] = src[2];
 			dst[1] = src[1];
@@ -1288,26 +1307,24 @@ bool CMaterial::LoadMaterialImage( void )
 {
 	Load();
 
-	if ((!m_nWidth) || (!m_nHeight))
+	if ((m_nWidth <= 0) || (m_nHeight <= 0) || (m_nWidth > 16384) || (m_nHeight > 16384) || !m_pMaterial)
 		return(false);
 
-	m_pData = malloc(m_nWidth * m_nHeight * 3);
-	Assert(m_pData);
+	// Guard against 1x1 DXT1 and tiny texture row alignment issues by allocating safe padded storage
+	size_t nAllocSize = max((size_t)16, (size_t)m_nWidth * (size_t)m_nHeight * 3);
+	m_pData = malloc(nAllocSize);
+	if (!m_pData)
+		return(false);
+	memset(m_pData, 0, nAllocSize);
 
-	ImageFormat imageFormat;
-
-//	if( _strnicmp( m_pMaterial->GetName(), "decals", 6 ) == 0 )
-//	{
-//		imageFormat = IMAGE_FORMAT_BGR888_BLUESCREEN;
-//	}
-//	else
+	ImageFormat imageFormat = IMAGE_FORMAT_BGR888;
+	PreviewImageRetVal_t retVal = m_pMaterial->GetPreviewImage( (unsigned char *)m_pData, m_nWidth, m_nHeight, imageFormat );
+	if (retVal == MATERIAL_PREVIEW_IMAGE_BAD)
 	{
-		imageFormat = IMAGE_FORMAT_BGR888;
+		FreeData();
+		return false;
 	}
-	
-	PreviewImageRetVal_t retVal;
-	retVal = m_pMaterial->GetPreviewImage( (unsigned char *)m_pData, m_nWidth, m_nHeight, imageFormat );
-	return (retVal != MATERIAL_PREVIEW_IMAGE_BAD); 
+	return true;
 }
 
 
@@ -1347,7 +1364,7 @@ void AllocateLightingPreviewtextures(void)
 			sg_ExtraFP16Targets[idx].Init(
 				materials->CreateNamedRenderTargetTextureEx2(
 					s_rt_names[idx],
-					512, 512, RT_SIZE_DEFAULT, s_rt_formats[idx],
+					1024, 1024, RT_SIZE_DEFAULT, s_rt_formats[idx],
 					MATERIAL_RT_DEPTH_SHARED, 
 					TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT,
 					CREATERENDERTARGETFLAGS_HDR )
@@ -1372,7 +1389,7 @@ bool CMaterial::Initialize( HWND hwnd )
 	// Create a cache for material images (for browsing and uploading to the driver).
 	if (g_pMaterialImageCache == NULL)
 	{
-		g_pMaterialImageCache = new CMaterialImageCache(500);
+		g_pMaterialImageCache = new CMaterialImageCache(2048);
 		if (g_pMaterialImageCache == NULL)
 			return false ;
 	}

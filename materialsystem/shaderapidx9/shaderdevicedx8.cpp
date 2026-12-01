@@ -133,6 +133,46 @@ CShaderDeviceMgrDx8::~CShaderDeviceMgrDx8()
 #ifdef OSX
 #include <Carbon/Carbon.h>
 #endif
+static ConVar mat_render_backend( "mat_render_backend", "dx9", FCVAR_NONE, "Active graphics backend (dx9, dx9ex, or side-by-side dxvk/vulkan)" );
+#if defined(IS_WINDOWS_PC) && defined(SHADERAPIDX9) && !defined(RECORDING) && !defined( DX_TO_GL_ABSTRACTION )
+static HMODULE g_hSideBySideDXVK = NULL;
+
+static HMODULE TryLoadSideBySideDXVK()
+{
+	if ( g_hSideBySideDXVK )
+		return g_hSideBySideDXVK;
+
+	char szExePath[MAX_PATH];
+	szExePath[0] = '\0';
+	if ( ::GetModuleFileNameA( NULL, szExePath, sizeof( szExePath ) ) )
+	{
+		char *pSlash = strrchr( szExePath, '\\' );
+		if ( pSlash )
+			*( pSlash + 1 ) = '\0';
+
+		static const char *s_Candidates[] = {
+			"bin\\dxvk\\d3d9.dll",
+			"dxvk\\d3d9.dll",
+			"bin\\d3d9_dxvk.dll",
+			"d3d9_dxvk.dll"
+		};
+		for ( int i = 0; i < ARRAYSIZE( s_Candidates ); ++i )
+		{
+			char szCandidate[MAX_PATH];
+			V_snprintf( szCandidate, sizeof( szCandidate ), "%s%s", szExePath, s_Candidates[i] );
+			HMODULE hMod = ::LoadLibraryA( szCandidate );
+			if ( hMod )
+			{
+				g_hSideBySideDXVK = hMod;
+				Msg( "ShaderAPIDX9: Loaded side-by-side Vulkan/DXVK backend from '%s'\n", szCandidate );
+				return hMod;
+			}
+		}
+	}
+	return NULL;
+}
+#endif
+
 //-----------------------------------------------------------------------------
 // Connect, disconnect
 //-----------------------------------------------------------------------------
@@ -156,15 +196,45 @@ bool CShaderDeviceMgrDx8::Connect( CreateInterfaceFn factory )
 #if defined(IS_WINDOWS_PC) && defined(SHADERAPIDX9) && !defined(RECORDING) && !defined( DX_TO_GL_ABSTRACTION )
 	m_pD3D = NULL;
 
+	// Additive side-by-side render backend selection (-vulkan / -dxvk / -renderbackend vulkan)
+	const char *pszReqBackend = CommandLine()->ParmValue( "-renderbackend", "" );
+	bool bWantDXVK = ( CommandLine()->FindParm( "-vulkan" ) != 0 ) ||
+					 ( CommandLine()->FindParm( "-dxvk" ) != 0 ) ||
+					 ( !Q_stricmp( pszReqBackend, "vulkan" ) ) ||
+					 ( !Q_stricmp( pszReqBackend, "dxvk" ) );
+
 	// Attempt to create a D3D9Ex device (Windows Vista and later) if possible
 	bool bD3D9ExForceDisable = ( CommandLine()->FindParm( "-nod3d9ex" ) != 0 ) ||
 								( CommandLine()->ParmValue( "-dxlevel", 95 ) < 90 );
 
 	bool bD3D9ExAvailable = false;
-	if ( HMODULE hMod = ::LoadLibraryA( "d3d9.dll" ) )
+	bool bUsingDXVK = false;
+	HMODULE hD3DMod = NULL;
+	bool bOwnLibRef = false;
+
+	if ( bWantDXVK )
+	{
+		hD3DMod = TryLoadSideBySideDXVK();
+		if ( hD3DMod )
+		{
+			bUsingDXVK = true;
+		}
+		else
+		{
+			Warning( "ShaderAPIDX9: -vulkan/-dxvk requested, but side-by-side bin/dxvk/d3d9.dll was not found. Falling back to native DX9.\n" );
+		}
+	}
+	if ( !hD3DMod )
+	{
+		hD3DMod = ::LoadLibraryA( "d3d9.dll" );
+		bOwnLibRef = ( hD3DMod != NULL );
+	}
+
+	if ( hD3DMod )
 	{
 		typedef HRESULT ( WINAPI *CreateD3D9ExFunc_t )( UINT, IUnknown** );
-		if ( CreateD3D9ExFunc_t pfnCreateD3D9Ex = (CreateD3D9ExFunc_t) ::GetProcAddress( hMod, "Direct3DCreate9Ex" ) )
+		typedef IDirect3D9* ( WINAPI *CreateD3D9Func_t )( UINT );
+		if ( CreateD3D9ExFunc_t pfnCreateD3D9Ex = (CreateD3D9ExFunc_t) ::GetProcAddress( hD3DMod, "Direct3DCreate9Ex" ) )
 		{
 			IUnknown *pD3D9Ex = NULL;
 			if ( (*pfnCreateD3D9Ex)( D3D_SDK_VERSION, &pD3D9Ex ) == S_OK && pD3D9Ex )
@@ -177,28 +247,43 @@ bool CShaderDeviceMgrDx8::Connect( CreateInterfaceFn factory )
 				else
 				{
 					g_ShaderDeviceUsingD3D9Ex = true;
-					// The following is more "correct" but incompatible with the Steam overlay:
-					//pD3D9Ex->QueryInterface( IID_IDirect3D9, (void**) &m_pD3D );
-					//pD3D9Ex->Release();
 					m_pD3D = static_cast< IDirect3D9* >( pD3D9Ex );
 				}
 			}
 		}
-		::FreeLibrary( hMod );
+		if ( !m_pD3D && bUsingDXVK )
+		{
+			if ( CreateD3D9Func_t pfnCreateD3D9 = (CreateD3D9Func_t) ::GetProcAddress( hD3DMod, "Direct3DCreate9" ) )
+			{
+				g_ShaderDeviceUsingD3D9Ex = false;
+				m_pD3D = (*pfnCreateD3D9)( D3D_SDK_VERSION );
+			}
+		}
+		if ( bOwnLibRef )
+		{
+			::FreeLibrary( hD3DMod );
+		}
 	}
 
 	if ( !m_pD3D )
 	{
 		g_ShaderDeviceUsingD3D9Ex = false;
+		bUsingDXVK = false;
 		m_pD3D = Direct3DCreate9(D3D_SDK_VERSION);
 	}
 	
 	mat_supports_d3d9ex.SetValue( bD3D9ExAvailable ? 1 : 0 );
+	mat_render_backend.SetValue( bUsingDXVK ? "dxvk (vulkan)" : ( g_ShaderDeviceUsingD3D9Ex ? "dx9ex" : "dx9" ) );
 #else
 	#if defined( DO_DX9_HOOK )
 		m_pD3D = Direct3DCreate9Hook(D3D_SDK_VERSION);
 	#else
 		m_pD3D = Direct3DCreate9(D3D_SDK_VERSION);
+	#endif
+	#if defined( DXVK )
+		mat_render_backend.SetValue( "dxvk (vulkan)" );
+	#elif defined( DX_TO_GL_ABSTRACTION )
+		mat_render_backend.SetValue( "opengl (togl)" );
 	#endif
 #endif
 

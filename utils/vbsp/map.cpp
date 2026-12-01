@@ -2943,6 +2943,11 @@ bool LoadMapFile( const char *pszFileName )
 	return ( ( eResult == ChunkFile_Ok ) || ( eResult == ChunkFile_EOF ) );
 }
 
+static ChunkFileResult_t LoadVerticesPlusCallback( CChunkFile *pFile, void *pData )
+{
+	return pFile->ReadChunk();
+}
+
 ChunkFileResult_t LoadSideCallback(CChunkFile *pFile, LoadSide_t *pSideInfo)
 {
 	return g_LoadingMap->LoadSideCallback( pFile, pSideInfo );
@@ -2975,6 +2980,7 @@ ChunkFileResult_t CMapFile::LoadSideCallback(CChunkFile *pFile, LoadSide_t *pSid
 	//
 	CChunkHandlerMap Handlers;
 	Handlers.AddHandler( "dispinfo", ( ChunkHandler_t )LoadDispInfoCallback, &side->pMapDisp );
+	Handlers.AddHandler( "vertices_plus", ( ChunkHandler_t )LoadVerticesPlusCallback, NULL );
 
 	//
 	// Read the side chunk.

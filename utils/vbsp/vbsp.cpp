@@ -19,6 +19,10 @@
 #include "loadcmdline.h"
 #include "byteswap.h"
 #include "worldvertextransitionfixup.h"
+#include "tier1/KeyValues.h"
+#include "tier1/utlsymbol.h"
+
+static void AutoPackCustomAssets();
 
 extern float		g_maxLightmapDimension;
 
@@ -79,6 +83,7 @@ CUtlVector<int> g_SkyAreas;
 char		outbase[32];
 
 char		g_szEmbedDir[MAX_PATH] = { 0 };
+bool		g_bAutoPack = false;
 
 // HLTOOLS: Introduce these calcs to make the block algorithm proportional to the proper 
 // world coordinate extents.  Assumes square spatial constraints.
@@ -1188,6 +1193,24 @@ int RunVBSP( int argc, char **argv )
 		{
 			g_bNoHiddenManifestMaps = true;
 		}
+		else if ( !Q_stricmp( argv[i], "-autopack" ) )
+		{
+			g_bAutoPack = true;
+		}
+		else if ( !Q_stricmp( argv[i], "-bspformat" ) && i < argc - 1 )
+		{
+			g_nTargetBSPVersion = atoi( argv[++i] );
+			if ( !IsSupportedBSPVersion( g_nTargetBSPVersion ) )
+			{
+				Warning( "Invalid -bspformat %d (supported %d..%d or %d), using %d\n",
+					g_nTargetBSPVersion, MINBSPVERSION, BSPVERSION, BSPVERSION_STRATA, BSPVERSION );
+				g_nTargetBSPVersion = BSPVERSION;
+			}
+			else
+			{
+				Msg( "Target BSP format version = %d\n", g_nTargetBSPVersion );
+			}
+		}
 #ifdef MAPBASE
 		else if ( !Q_stricmp( argv[i], "-defaultcubemap" ) )
 		{
@@ -1298,6 +1321,8 @@ int RunVBSP( int argc, char **argv )
 				"  -x360		   : Generate Xbox360 version of vsp\n"
 				"  -nox360		   : Disable generation Xbox360 version of vsp (default)\n"
 				"  -replacematerials : Substitute materials according to materialsub.txt in content\\maps\n"
+				"  -autopack       : Automatically pack loose custom materials, models, sounds, and scripts into BSP\n"
+				"  -bspformat <ver>: Target BSP version (19, 20, 21, or 25; default 21)\n"
 				"  -FullMinidumps  : Write large minidumps on crash.\n"
 				);
 			}
@@ -1468,10 +1493,20 @@ int RunVBSP( int argc, char **argv )
 		LoadEmitDetailObjectDictionary( gamedir );
 		ProcessModels ();
 
-		// Add embed dir if provided
+		// Add embed dir and/or auto-packed custom assets if requested
+		bool bRewriteForPak = false;
 		if ( *g_szEmbedDir )
 		{
 			AddDirToPak( GetPakFile(), g_szEmbedDir );
+			bRewriteForPak = true;
+		}
+		if ( g_bAutoPack )
+		{
+			AutoPackCustomAssets();
+			bRewriteForPak = true;
+		}
+		if ( bRewriteForPak )
+		{
 			WriteBSPFile( mapFile );
 		}
 	}
@@ -1488,6 +1523,188 @@ int RunVBSP( int argc, char **argv )
 	ShutdownMaterialSystem();
 	CmdLib_Cleanup();
 	return 0;
+}
+
+
+//-----------------------------------------------------------------------------
+// Purpose: Packs loose custom mod assets referenced by the map into the BSP.
+//-----------------------------------------------------------------------------
+static bool TryPackLooseModFile( const char *pszRelPath, CUtlSymbolTable &packedSet, int &nPacked )
+{
+	if ( !pszRelPath || !pszRelPath[0] )
+		return false;
+
+	char szNorm[MAX_PATH];
+	V_strncpy( szNorm, pszRelPath, sizeof( szNorm ) );
+	V_FixSlashes( szNorm, '/' );
+	V_strlower( szNorm );
+
+	const char *pRel = szNorm;
+	while ( *pRel == '/' )
+		++pRel;
+	if ( !*pRel )
+		return false;
+
+	if ( packedSet.Find( pRel ).IsValid() )
+		return false;
+
+	char szFullPath[MAX_PATH];
+	if ( !g_pFullFileSystem->RelativePathToFullPath( pRel, "MOD", szFullPath, sizeof( szFullPath ) ) )
+		return false;
+
+	// Only pack loose files on disk (skip VPK-resident stock Valve assets)
+	if ( !FileExists( szFullPath ) )
+		return false;
+
+	packedSet.AddString( pRel );
+	AddFileToPak( GetPakFile(), pRel, szFullPath );
+	++nPacked;
+	return true;
+}
+
+static void PackMaterialAndTextures( const char *pszMaterialName, CUtlSymbolTable &packedSet, int &nPacked )
+{
+	if ( !pszMaterialName || !pszMaterialName[0] )
+		return;
+
+	char szVmtRel[MAX_PATH];
+	if ( !Q_strnicmp( pszMaterialName, "materials/", 10 ) || !Q_strnicmp( pszMaterialName, "materials\\", 10 ) )
+		V_strncpy( szVmtRel, pszMaterialName, sizeof( szVmtRel ) );
+	else
+		V_snprintf( szVmtRel, sizeof( szVmtRel ), "materials/%s", pszMaterialName );
+	V_DefaultExtension( szVmtRel, ".vmt", sizeof( szVmtRel ) );
+
+	if ( !TryPackLooseModFile( szVmtRel, packedSet, nPacked ) )
+		return;
+
+	// Parse VMT for referenced VTF textures
+	char szFullVmt[MAX_PATH];
+	if ( !g_pFullFileSystem->RelativePathToFullPath( szVmtRel, "MOD", szFullVmt, sizeof( szFullVmt ) ) )
+		return;
+
+	KeyValues *pVmt = new KeyValues( "vmt" );
+	if ( pVmt->LoadFromFile( g_pFullFileSystem, szVmtRel, "MOD" ) )
+	{
+		static const char *s_TexKeys[] = {
+			"$basetexture", "$basetexture2", "$bumpmap", "$bumpmap2", "$normalmap",
+			"$envmapmask", "$detail", "$selfillummask", "$phongexponenttexture",
+			"$blendmodulatetexture", "$iris", "$lightwarptexture", "$refracttinttexture"
+		};
+		for ( int i = 0; i < ARRAYSIZE( s_TexKeys ); ++i )
+		{
+			const char *pszTex = pVmt->GetString( s_TexKeys[i], NULL );
+			if ( pszTex && pszTex[0] )
+			{
+				char szVtfRel[MAX_PATH];
+				V_snprintf( szVtfRel, sizeof( szVtfRel ), "materials/%s", pszTex );
+				V_DefaultExtension( szVtfRel, ".vtf", sizeof( szVtfRel ) );
+				TryPackLooseModFile( szVtfRel, packedSet, nPacked );
+			}
+		}
+		const char *pszInclude = pVmt->GetString( "include", NULL );
+		if ( pszInclude && pszInclude[0] )
+		{
+			PackMaterialAndTextures( pszInclude, packedSet, nPacked );
+		}
+	}
+	pVmt->deleteThis();
+}
+
+static void PackModelSiblings( const char *pszModelPath, CUtlSymbolTable &packedSet, int &nPacked )
+{
+	if ( !pszModelPath || !pszModelPath[0] || pszModelPath[0] == '*' )
+		return;
+
+	if ( !TryPackLooseModFile( pszModelPath, packedSet, nPacked ) )
+		return;
+
+	static const char *s_Exts[] = { ".vvd", ".dx90.vtx", ".dx80.vtx", ".sw.vtx", ".phy" };
+	char szBase[MAX_PATH];
+	V_StripExtension( pszModelPath, szBase, sizeof( szBase ) );
+	for ( int i = 0; i < ARRAYSIZE( s_Exts ); ++i )
+	{
+		char szSibling[MAX_PATH];
+		V_snprintf( szSibling, sizeof( szSibling ), "%s%s", szBase, s_Exts[i] );
+		TryPackLooseModFile( szSibling, packedSet, nPacked );
+	}
+}
+
+static void AutoPackCustomAssets()
+{
+	CUtlSymbolTable packedSet( 0, 256, true );
+	int nPacked = 0;
+
+	// 1. Brush / displacement / overlay materials
+	for ( int i = 0; i < numtexdata; ++i )
+	{
+		const char *pszMat = TexDataStringTable_GetString( dtexdata[i].nameStringTableID );
+		PackMaterialAndTextures( pszMat, packedSet, nPacked );
+	}
+
+	// 2. Entity-referenced models, skybox, sounds, and VScript (.nut) files
+	for ( int i = 0; i < num_entities; ++i )
+	{
+		entity_t *ent = &entities[i];
+		if ( !ent->epairs )
+			continue;
+
+		const char *pszModel = ValueForKey( ent, "model" );
+		if ( pszModel && pszModel[0] )
+		{
+			if ( Q_stristr( pszModel, ".mdl" ) )
+				PackModelSiblings( pszModel, packedSet, nPacked );
+			else if ( Q_stristr( pszModel, ".vmt" ) || Q_stristr( pszModel, ".spr" ) )
+				PackMaterialAndTextures( pszModel, packedSet, nPacked );
+		}
+
+		const char *pszSky = ValueForKey( ent, "skyname" );
+		if ( pszSky && pszSky[0] )
+		{
+			static const char *s_SkySuffix[6] = { "rt", "bk", "lf", "ft", "up", "dn" };
+			for ( int s = 0; s < 6; ++s )
+			{
+				char szSkyMat[MAX_PATH];
+				V_snprintf( szSkyMat, sizeof( szSkyMat ), "skybox/%s%s", pszSky, s_SkySuffix[s] );
+				PackMaterialAndTextures( szSkyMat, packedSet, nPacked );
+			}
+		}
+
+		const char *pszVScripts = ValueForKey( ent, "vscripts" );
+		if ( pszVScripts && pszVScripts[0] )
+		{
+			char szCopy[512];
+			V_strncpy( szCopy, pszVScripts, sizeof( szCopy ) );
+			char *pTok = strtok( szCopy, " \t," );
+			while ( pTok )
+			{
+				char szNut[MAX_PATH];
+				V_snprintf( szNut, sizeof( szNut ), "scripts/vscripts/%s", pTok );
+				V_DefaultExtension( szNut, ".nut", sizeof( szNut ) );
+				TryPackLooseModFile( szNut, packedSet, nPacked );
+				pTok = strtok( NULL, " \t," );
+			}
+		}
+
+		for ( epair_t *ep = ent->epairs; ep; ep = ep->next )
+		{
+			if ( !ep->value || !ep->value[0] )
+				continue;
+			if ( Q_stristr( ep->value, ".wav" ) || Q_stristr( ep->value, ".mp3" ) )
+			{
+				const char *pSnd = ep->value;
+				while ( *pSnd == '*' || *pSnd == '#' || *pSnd == '@' || *pSnd == '>' || *pSnd == '<' || *pSnd == '^' || *pSnd == ')' )
+					++pSnd;
+				char szSnd[MAX_PATH];
+				if ( !Q_strnicmp( pSnd, "sound/", 6 ) || !Q_strnicmp( pSnd, "sound\\", 6 ) )
+					V_strncpy( szSnd, pSnd, sizeof( szSnd ) );
+				else
+					V_snprintf( szSnd, sizeof( szSnd ), "sound/%s", pSnd );
+				TryPackLooseModFile( szSnd, packedSet, nPacked );
+			}
+		}
+	}
+
+	Msg( "AutoPack: embedded %d custom asset file(s) into BSP.\n", nPacked );
 }
 
 
