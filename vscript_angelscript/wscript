@@ -1,0 +1,145 @@
+#! /usr/bin/env python
+# encoding: utf-8
+
+from waflib import Utils
+import os
+
+top = '.'
+PROJECT_NAME = 'vscript_angelscript'
+
+def options(opt):
+	return
+
+def configure(conf):
+	return
+
+def build(bld):
+	source = [
+		'vscript_angelscript.cpp',
+		'sdk/source/as_atomic.cpp',
+		'sdk/source/as_builder.cpp',
+		'sdk/source/as_bytecode.cpp',
+		'sdk/source/as_callfunc.cpp',
+		'sdk/source/as_callfunc_x86.cpp',
+		'sdk/source/as_callfunc_x64_gcc.cpp',
+		'sdk/source/as_callfunc_x64_msvc.cpp',
+		'sdk/source/as_callfunc_x64_mingw.cpp',
+		'sdk/source/as_callfunc_arm.cpp',
+		'sdk/source/as_callfunc_arm64.cpp',
+		'sdk/source/as_callfunc_mips.cpp',
+		'sdk/source/as_callfunc_ppc.cpp',
+		'sdk/source/as_callfunc_ppc_64.cpp',
+		'sdk/source/as_callfunc_riscv64.cpp',
+		'sdk/source/as_compiler.cpp',
+		'sdk/source/as_configgroup.cpp',
+		'sdk/source/as_context.cpp',
+		'sdk/source/as_datatype.cpp',
+		'sdk/source/as_gc.cpp',
+		'sdk/source/as_generic.cpp',
+		'sdk/source/as_globalproperty.cpp',
+		'sdk/source/as_memory.cpp',
+		'sdk/source/as_module.cpp',
+		'sdk/source/as_objecttype.cpp',
+		'sdk/source/as_outputbuffer.cpp',
+		'sdk/source/as_parser.cpp',
+		'sdk/source/as_restore.cpp',
+		'sdk/source/as_scriptcode.cpp',
+		'sdk/source/as_scriptengine.cpp',
+		'sdk/source/as_scriptfunction.cpp',
+		'sdk/source/as_scriptnode.cpp',
+		'sdk/source/as_scriptobject.cpp',
+		'sdk/source/as_string.cpp',
+		'sdk/source/as_string_util.cpp',
+		'sdk/source/as_thread.cpp',
+		'sdk/source/as_tokenizer.cpp',
+		'sdk/source/as_typeinfo.cpp',
+		'sdk/source/as_variablescope.cpp',
+		# Official AngelScript Add-ons
+		'sdk/add_on/scriptstdstring/scriptstdstring.cpp',
+		'sdk/add_on/scriptstdstring/scriptstdstring_utils.cpp',
+		'sdk/add_on/scriptarray/scriptarray.cpp',
+		'sdk/add_on/scriptdictionary/scriptdictionary.cpp',
+		'sdk/add_on/scriptmath/scriptmath.cpp',
+		'sdk/add_on/scripthandle/scripthandle.cpp',
+		'sdk/add_on/scripthelper/scripthelper.cpp',
+		'sdk/add_on/contextmgr/contextmgr.cpp',
+		'../public/tier0/memoverride.cpp',
+	]
+
+	defines = [
+		'ANGELSCRIPT_EXPORT',
+		'MAPBASE_VSCRIPT',
+		'_CRT_SECURE_NO_WARNINGS',
+	]
+
+	features = 'c cxx'
+
+	# Platform & architecture-specific calling convention assembly
+	if bld.env.DEST_OS == 'win32':
+		if bld.env.DEST_CPU in ['x86_64', 'amd64']:
+			source += ['sdk/source/as_callfunc_x64_msvc_asm.masm']
+		elif bld.env.DEST_CPU in ['arm', 'arm64', 'aarch64']:
+			defines += ['AS_MAX_PORTABILITY']
+	else:
+		if bld.env.DEST_CPU in ['aarch64', 'arm64']:
+			if bld.env.AS:
+				features = 'c cxx asm'
+				if bld.env.DEST_OS == 'darwin':
+					source += ['sdk/source/as_callfunc_arm64_xcode.S']
+				else:
+					source += ['sdk/source/as_callfunc_arm64_gcc.S']
+			else:
+				defines += ['AS_MAX_PORTABILITY']
+		elif bld.env.DEST_CPU in ['arm', 'thumb']:
+			if bld.env.AS:
+				features = 'c cxx asm'
+				if bld.env.DEST_OS == 'darwin':
+					source += ['sdk/source/as_callfunc_arm_xcode.S']
+				else:
+					source += ['sdk/source/as_callfunc_arm_gcc.S']
+			else:
+				defines += ['AS_MAX_PORTABILITY']
+		elif bld.env.DEST_CPU == 'riscv':
+			if bld.env.AS:
+				features = 'c cxx asm'
+				source += ['sdk/source/as_callfunc_riscv64_gcc.S']
+			else:
+				defines += ['AS_MAX_PORTABILITY']
+		elif bld.env.DEST_CPU not in ['x86', 'x86_64', 'amd64']:
+			defines += ['AS_MAX_PORTABILITY']
+
+	includes = [
+		'.',
+		'sdk/include',
+		'sdk/source',
+		'sdk/add_on/scriptstdstring',
+		'sdk/add_on/scriptarray',
+		'sdk/add_on/scriptdictionary',
+		'sdk/add_on/scriptmath',
+		'sdk/add_on/scripthandle',
+		'sdk/add_on/scripthelper',
+		'sdk/add_on/contextmgr',
+		'../public',
+		'../public/tier0',
+		'../public/tier1',
+		'../common',
+	]
+
+	libs = ['tier0', 'tier1', 'vstdlib', 'mathlib']
+	if bld.env.DEST_OS != 'win32':
+		libs += ['PTHREAD']
+
+	install_path = bld.env.LIBDIR
+
+	bld.shlib(
+		source       = source,
+		target       = PROJECT_NAME,
+		name         = PROJECT_NAME,
+		features     = features,
+		includes     = includes,
+		defines      = defines,
+		use          = libs,
+		install_path = install_path,
+		subsystem    = bld.env.MSVC_SUBSYSTEM,
+		idx          = bld.get_taskgen_count()
+	)

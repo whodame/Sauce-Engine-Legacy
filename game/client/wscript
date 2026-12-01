@@ -56,21 +56,21 @@ def build(bld):
 	]
 
 	base_libs = [
-		'tier0',
 		'particles',
 		'dmxloader',
 		'vgui_controls',
 		'matsys_controls',
-		'tier1',
-		'tier2',
-		'tier3',
-		'mathlib',
-		'vstdlib',
 		'choreoobjects',
 		'vscript',
-		'steam_api',
-		'bitmap',
 		'vtf',
+		'bitmap',
+		'tier3',
+		'tier2',
+		'tier1',
+		'mathlib',
+		'tier0',
+		'vstdlib',
+		'steam_api',
 		'RT',
 		'ZLIB'
 	]

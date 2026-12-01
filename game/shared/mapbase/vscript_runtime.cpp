@@ -51,7 +51,31 @@ extern void RegisterSharedScriptConstants();
 
 IScriptManager *scriptmanager = NULL;
 IScriptVM *g_pScriptVM = NULL;
+IScriptVM *g_pAngelScriptVM = NULL;
+static IScriptVM *s_pSquirrelVM = NULL;
 static unsigned int g_nVScriptVMGeneration = 0;
+
+struct CScopedActiveVM
+{
+	IScriptVM *m_pPrev;
+	explicit CScopedActiveVM( IScriptVM *pVM ) : m_pPrev( g_pScriptVM )
+	{
+		if ( pVM )
+			g_pScriptVM = pVM;
+	}
+	~CScopedActiveVM()
+	{
+		g_pScriptVM = m_pPrev;
+	}
+};
+
+static bool IsAngelScriptFilename( const char *pszName )
+{
+	if ( !pszName || !pszName[0] )
+		return false;
+	const char *pExt = V_GetFileExtension( pszName );
+	return ( pExt && !V_stricmp( pExt, "as" ) );
+}
 
 #ifdef GAME_DLL
 ConVar sv_script_think_interval( "sv_script_think_interval", "0.1", FCVAR_NONE, "Default interval in seconds for VScript entity think functions." );
@@ -73,7 +97,7 @@ class CScriptEntity;
 class CScriptEntity
 {
 public:
-	explicit CScriptEntity( CBaseEntity *pEnt ) : m_hEntity( pEnt ), m_hScript( NULL ) {}
+	explicit CScriptEntity( CBaseEntity *pEnt ) : m_hEntity( pEnt ), m_hScript( NULL ), m_hAngelScript( NULL ) {}
 
 	CBaseEntity *Get() const { return m_hEntity.Get(); }
 
@@ -395,6 +419,7 @@ public:
 
 	EHANDLE m_hEntity;
 	HSCRIPT m_hScript;
+	HSCRIPT m_hAngelScript;
 };
 
 class CScriptEntityInstanceHelper : public IScriptInstanceHelper
@@ -552,9 +577,9 @@ public:
 			EntityScriptState_t *pState = m_States[i];
 			if ( pState )
 			{
-				if ( pState->m_hScope && g_pScriptVM )
+				if ( pState->m_hScope && s_pSquirrelVM )
 				{
-					g_pScriptVM->ReleaseScope( pState->m_hScope );
+					s_pSquirrelVM->ReleaseScope( pState->m_hScope );
 					pState->m_hScope = NULL;
 				}
 				delete pState;
@@ -567,10 +592,15 @@ public:
 			CScriptEntity *pProxy = m_Map[i];
 			if ( pProxy )
 			{
-				if ( pProxy->m_hScript && g_pScriptVM )
+				if ( pProxy->m_hScript && s_pSquirrelVM )
 				{
-					g_pScriptVM->RemoveInstance( pProxy->m_hScript );
+					s_pSquirrelVM->RemoveInstance( pProxy->m_hScript );
 					pProxy->m_hScript = NULL;
+				}
+				if ( pProxy->m_hAngelScript && g_pAngelScriptVM )
+				{
+					g_pAngelScriptVM->RemoveInstance( pProxy->m_hAngelScript );
+					pProxy->m_hAngelScript = NULL;
 				}
 				delete pProxy;
 			}
@@ -583,17 +613,27 @@ public:
 		if ( !pEnt || !g_pScriptVM )
 			return NULL;
 
+		CScriptEntity *pProxy = NULL;
 		int idx = m_Map.Find( pEnt );
 		if ( idx != m_Map.InvalidIndex() )
 		{
-			CScriptEntity *pProxy = m_Map[idx];
-			if ( pProxy && pProxy->m_hScript )
-				return pProxy->m_hScript;
+			pProxy = m_Map[idx];
+		}
+		else
+		{
+			pProxy = new CScriptEntity( pEnt );
+			m_Map.Insert( pEnt, pProxy );
 		}
 
-		CScriptEntity *pProxy = new CScriptEntity( pEnt );
-		pProxy->m_hScript = g_pScriptVM->RegisterInstance( pProxy );
-		m_Map.Insert( pEnt, pProxy );
+		if ( g_pScriptVM == g_pAngelScriptVM )
+		{
+			if ( !pProxy->m_hAngelScript )
+				pProxy->m_hAngelScript = g_pAngelScriptVM->RegisterInstance( pProxy );
+			return pProxy->m_hAngelScript;
+		}
+
+		if ( !pProxy->m_hScript )
+			pProxy->m_hScript = g_pScriptVM->RegisterInstance( pProxy );
 		return pProxy->m_hScript;
 	}
 
@@ -723,9 +763,9 @@ public:
 			m_States.RemoveAt( stateIdx );
 			if ( pState )
 			{
-				if ( pState->m_hScope && g_pScriptVM )
+				if ( pState->m_hScope && s_pSquirrelVM )
 				{
-					g_pScriptVM->ReleaseScope( pState->m_hScope );
+					s_pSquirrelVM->ReleaseScope( pState->m_hScope );
 					pState->m_hScope = NULL;
 				}
 				delete pState;
@@ -739,10 +779,15 @@ public:
 			m_Map.RemoveAt( idx );
 			if ( pProxy )
 			{
-				if ( pProxy->m_hScript && g_pScriptVM )
+				if ( pProxy->m_hScript && s_pSquirrelVM )
 				{
-					g_pScriptVM->RemoveInstance( pProxy->m_hScript );
+					s_pSquirrelVM->RemoveInstance( pProxy->m_hScript );
 					pProxy->m_hScript = NULL;
+				}
+				if ( pProxy->m_hAngelScript && g_pAngelScriptVM )
+				{
+					g_pAngelScriptVM->RemoveInstance( pProxy->m_hAngelScript );
+					pProxy->m_hAngelScript = NULL;
 				}
 				delete pProxy;
 			}
@@ -1062,9 +1107,9 @@ END_SCRIPTDESC();
 //-----------------------------------------------------------------------------
 // Script compile/run helpers
 //-----------------------------------------------------------------------------
-static HSCRIPT VScript_CompileFile( const char *pszScriptName, bool bWarnMissing )
+static HSCRIPT VScript_CompileFileOnVM( IScriptVM *pVM, const char *pszScriptName, const char *pszDefaultExt, bool bWarnMissing )
 {
-	if ( !g_pScriptVM || !pszScriptName || !pszScriptName[0] )
+	if ( !pVM || !pszScriptName || !pszScriptName[0] )
 		return NULL;
 
 	char szPath[MAX_PATH];
@@ -1073,8 +1118,9 @@ static HSCRIPT VScript_CompileFile( const char *pszScriptName, bool bWarnMissing
 	else
 		Q_snprintf( szPath, sizeof( szPath ), "scripts/vscripts/%s", pszScriptName );
 
-	if ( !Q_stristr( szPath, ".nut" ) )
-		Q_strncat( szPath, ".nut", sizeof( szPath ), COPY_ALL_CHARACTERS );
+	const char *pExt = V_GetFileExtension( szPath );
+	if ( !pExt || !pExt[0] )
+		Q_strncat( szPath, pszDefaultExt, sizeof( szPath ), COPY_ALL_CHARACTERS );
 
 	CUtlBuffer buf;
 	if ( !filesystem->ReadFile( szPath, "GAME", buf ) )
@@ -1085,18 +1131,116 @@ static HSCRIPT VScript_CompileFile( const char *pszScriptName, bool bWarnMissing
 	}
 
 	buf.PutChar( '\0' );
-	return g_pScriptVM->CompileScript( (const char *)buf.Base(), szPath );
+	return pVM->CompileScript( (const char *)buf.Base(), szPath );
+}
+
+bool VScriptRunAngelScript( const char *pszScriptName, HSCRIPT hScope, bool bWarnMissing )
+{
+	VScript_EnsureAngelScriptVMStarted();
+	if ( !g_pAngelScriptVM )
+		return false;
+
+	CScopedActiveVM activeScope( g_pAngelScriptVM );
+	HSCRIPT hScript = VScript_CompileFileOnVM( g_pAngelScriptVM, pszScriptName, ".as", bWarnMissing );
+	if ( !hScript )
+		return false;
+
+	ScriptStatus_t status = g_pAngelScriptVM->Run( hScript, hScope );
+	g_pAngelScriptVM->ReleaseScript( hScript );
+	return ( status != SCRIPT_ERROR );
 }
 
 bool VScriptRunScript( const char *pszScriptName, HSCRIPT hScope, bool bWarnMissing )
 {
-	HSCRIPT hScript = VScript_CompileFile( pszScriptName, bWarnMissing );
+	if ( !pszScriptName || !pszScriptName[0] )
+		return false;
+
+	// Auto-detect .as extension (or active AngelScript VM calling IncludeScript without .nut)
+	const char *pExt = V_GetFileExtension( pszScriptName );
+	bool bIsNut = ( pExt && !V_stricmp( pExt, "nut" ) );
+	if ( IsAngelScriptFilename( pszScriptName ) || ( g_pScriptVM == g_pAngelScriptVM && !bIsNut ) )
+	{
+		return VScriptRunAngelScript( pszScriptName, hScope, bWarnMissing );
+	}
+
+	VScript_EnsureVMStarted();
+	if ( !s_pSquirrelVM )
+		return false;
+
+	CScopedActiveVM activeScope( s_pSquirrelVM );
+	HSCRIPT hScript = VScript_CompileFileOnVM( s_pSquirrelVM, pszScriptName, ".nut", bWarnMissing );
 	if ( !hScript )
 		return false;
 
-	ScriptStatus_t status = g_pScriptVM->Run( hScript, hScope );
-	g_pScriptVM->ReleaseScript( hScript );
+	ScriptStatus_t status = s_pSquirrelVM->Run( hScript, hScope );
+	s_pSquirrelVM->ReleaseScript( hScript );
 	return ( status != SCRIPT_ERROR );
+}
+
+bool VScriptDumpAngelScriptAPI( const char *pszFilePath )
+{
+	VScript_EnsureAngelScriptVMStarted();
+	if ( !g_pAngelScriptVM )
+	{
+		Warning( "VScript(AngelScript): VM not available.\n" );
+		return false;
+	}
+
+	char szFullPath[MAX_PATH];
+	if ( pszFilePath && pszFilePath[0] )
+	{
+		V_strncpy( szFullPath, pszFilePath, sizeof( szFullPath ) );
+	}
+	else
+	{
+		if ( filesystem )
+			filesystem->CreateDirHierarchy( "scripts/vscripts", "MOD" );
+
+		char szModDir[MAX_PATH] = { 0 };
+		if ( filesystem )
+			filesystem->GetSearchPath( "MOD", false, szModDir, sizeof( szModDir ) );
+		char *pSemi = strchr( szModDir, ';' );
+		if ( pSemi )
+			*pSemi = '\0';
+		V_StripTrailingSlash( szModDir );
+
+#ifdef GAME_DLL
+		const char *pszDefaultName = "as.predefined";
+#else
+		const char *pszDefaultName = "as_client.predefined";
+#endif
+		if ( szModDir[0] )
+			V_snprintf( szFullPath, sizeof( szFullPath ), "%s/scripts/vscripts/%s", szModDir, pszDefaultName );
+		else
+			V_snprintf( szFullPath, sizeof( szFullPath ), "scripts/vscripts/%s", pszDefaultName );
+	}
+
+	// Escape backslashes for AngelScript string literal
+	char szEscaped[MAX_PATH * 2];
+	size_t outIdx = 0;
+	for ( const char *p = szFullPath; *p && outIdx + 2 < sizeof( szEscaped ); ++p )
+	{
+		if ( *p == '\\' )
+		{
+			szEscaped[outIdx++] = '/';
+		}
+		else if ( *p == '"' )
+		{
+			szEscaped[outIdx++] = '\\';
+			szEscaped[outIdx++] = '"';
+		}
+		else
+		{
+			szEscaped[outIdx++] = *p;
+		}
+	}
+	szEscaped[outIdx] = '\0';
+
+	char szCall[MAX_PATH * 2 + 64];
+	V_snprintf( szCall, sizeof( szCall ), "DumpPredefinedAPI(\"%s\");", szEscaped );
+
+	CScopedActiveVM activeScope( g_pAngelScriptVM );
+	return g_pAngelScriptVM->Run( szCall ) != SCRIPT_ERROR;
 }
 
 //-----------------------------------------------------------------------------
@@ -1348,23 +1492,18 @@ public:
 		return true;
 	}
 
-	void StartVM()
+	void RegisterAllBindingsOnVM( IScriptVM *pVM, bool bIncludeClientVGUI )
 	{
-		if ( g_pScriptVM || !scriptmanager )
+		if ( !pVM )
 			return;
 
-		g_pScriptVM = scriptmanager->CreateVM( SL_SQUIRREL );
-		if ( !g_pScriptVM )
-			return;
-
-		g_nVScriptVMGeneration++;
-		g_ScriptEntityTable.Start();
+		CScopedActiveVM activeScope( pVM );
 
 		// Register CBaseEntity proxy class & core singletons
-		g_pScriptVM->RegisterClass( GetScriptDescForClass( CScriptEntity ) );
-		g_pScriptVM->RegisterInstance( &g_ScriptEntities, "Entities" );
+		pVM->RegisterClass( GetScriptDescForClass( CScriptEntity ) );
+		pVM->RegisterInstance( &g_ScriptEntities, "Entities" );
 #ifdef GAME_DLL
-		g_pScriptVM->RegisterInstance( &g_ScriptGlobals, "Globals" );
+		pVM->RegisterInstance( &g_ScriptGlobals, "Globals" );
 #endif
 
 		// Register all ScriptEnumDesc_t enums (IN, RenderMode, Hitgroup, MapLoad, WeaponSound, ...)
@@ -1374,7 +1513,7 @@ public:
 			if ( enums[i] )
 			{
 				enums[i]->RegisterDesc();
-				g_pScriptVM->RegisterEnum( enums[i] );
+				pVM->RegisterEnum( enums[i] );
 			}
 		}
 
@@ -1386,52 +1525,94 @@ public:
 		RegisterMapbaseVScriptSharedFuncs();
 		RegisterMapbaseVScriptHL2Funcs();
 #ifdef CLIENT_DLL
-		RegisterScriptVGUI();
+		if ( bIncludeClientVGUI )
+		{
+			RegisterScriptVGUI();
+		}
+#else
+		(void)bIncludeClientVGUI;
 #endif
 
 		// Core global functions
-		ScriptRegisterFunctionNamed( g_pScriptVM, Script_AddThinkToEnt, "AddThinkToEnt", "Sets a think function on an entity's VScript scope." );
-		ScriptRegisterFunctionNamed( g_pScriptVM, Script_Time, "Time", "Get the current server/client time." );
-		ScriptRegisterFunctionNamed( g_pScriptVM, Script_FrameTime, "FrameTime", "Get the current frame duration." );
-		ScriptRegisterFunctionNamed( g_pScriptVM, Script_RandomInt, "RandomInt", "Generate a random integer in [min, max]." );
-		ScriptRegisterFunctionNamed( g_pScriptVM, Script_RandomFloat, "RandomFloat", "Generate a random float in [min, max]." );
-		ScriptRegisterFunctionNamed( g_pScriptVM, Script_EntIndexToHScript, "EntIndexToHScript", "Get entity script handle from entity index." );
-		ScriptRegisterFunctionNamed( g_pScriptVM, Script_IsServer, "IsServer", "Returns true if running on the server VM." );
-		ScriptRegisterFunctionNamed( g_pScriptVM, Script_IsClient, "IsClient", "Returns true if running on the client VM." );
-		ScriptRegisterFunctionNamed( g_pScriptVM, Script_GetMapName, "GetMapName", "Returns the current map name." );
-		ScriptRegisterFunctionNamed( g_pScriptVM, Script_IncludeScript, "IncludeScript", "Execute a script in the root scope." );
-		ScriptRegisterFunctionNamed( g_pScriptVM, Script_DoIncludeScript, "DoIncludeScript", "Execute a script in the specified scope." );
-		ScriptRegisterFunctionNamed( g_pScriptVM, Script_TraceLine, "TraceLine", "Trace a line and return hit fraction." );
-		ScriptRegisterFunctionNamed( g_pScriptVM, Script_TraceLineEx, "TraceLineEx", "Table-based line trace." );
-		ScriptRegisterFunctionNamed( g_pScriptVM, Script_DebugDrawLine, "DebugDrawLine", "Draw a debug line." );
-		ScriptRegisterFunctionNamed( g_pScriptVM, Script_DebugDrawBox, "DebugDrawBox", "Draw a debug box." );
-		ScriptRegisterFunctionNamed( g_pScriptVM, Script_DebugDrawText, "DebugDrawText", "Draw 3D debug text." );
-		ScriptRegisterFunctionNamed( g_pScriptVM, Script_SendToConsole, "SendToConsole", "Execute a console command." );
+		ScriptRegisterFunctionNamed( pVM, Script_AddThinkToEnt, "AddThinkToEnt", "Sets a think function on an entity's VScript scope." );
+		ScriptRegisterFunctionNamed( pVM, Script_Time, "Time", "Get the current server/client time." );
+		ScriptRegisterFunctionNamed( pVM, Script_FrameTime, "FrameTime", "Get the current frame duration." );
+		ScriptRegisterFunctionNamed( pVM, Script_RandomInt, "RandomInt", "Generate a random integer in [min, max]." );
+		ScriptRegisterFunctionNamed( pVM, Script_RandomFloat, "RandomFloat", "Generate a random float in [min, max]." );
+		ScriptRegisterFunctionNamed( pVM, Script_EntIndexToHScript, "EntIndexToHScript", "Get entity script handle from entity index." );
+		ScriptRegisterFunctionNamed( pVM, Script_IsServer, "IsServer", "Returns true if running on the server VM." );
+		ScriptRegisterFunctionNamed( pVM, Script_IsClient, "IsClient", "Returns true if running on the client VM." );
+		ScriptRegisterFunctionNamed( pVM, Script_GetMapName, "GetMapName", "Returns the current map name." );
+		ScriptRegisterFunctionNamed( pVM, Script_IncludeScript, "IncludeScript", "Execute a script in the root scope." );
+		ScriptRegisterFunctionNamed( pVM, Script_DoIncludeScript, "DoIncludeScript", "Execute a script in the specified scope." );
+		ScriptRegisterFunctionNamed( pVM, Script_TraceLine, "TraceLine", "Trace a line and return hit fraction." );
+		ScriptRegisterFunctionNamed( pVM, Script_TraceLineEx, "TraceLineEx", "Table-based line trace." );
+		ScriptRegisterFunctionNamed( pVM, Script_DebugDrawLine, "DebugDrawLine", "Draw a debug line." );
+		ScriptRegisterFunctionNamed( pVM, Script_DebugDrawBox, "DebugDrawBox", "Draw a debug box." );
+		ScriptRegisterFunctionNamed( pVM, Script_DebugDrawText, "DebugDrawText", "Draw 3D debug text." );
+		ScriptRegisterFunctionNamed( pVM, Script_SendToConsole, "SendToConsole", "Execute a console command." );
 
 #ifdef GAME_DLL
-		ScriptRegisterFunctionNamed( g_pScriptVM, Script_EntFire, "EntFire", "Fire an entity I/O event." );
-		ScriptRegisterFunctionNamed( g_pScriptVM, Script_EntFire, "DoEntFire", "Fire an entity I/O event." );
-		ScriptRegisterFunctionNamed( g_pScriptVM, Script_EntFireByHandle, "EntFireByHandle", "Fire an entity I/O event on a handle." );
-		ScriptRegisterFunctionNamed( g_pScriptVM, Script_PrecacheModel, "PrecacheModel", "Precache a model." );
-		ScriptRegisterFunctionNamed( g_pScriptVM, Script_PrecacheSoundScript, "PrecacheSoundScript", "Precache a soundscript." );
-		ScriptRegisterFunctionNamed( g_pScriptVM, Script_ScreenFade, "ScreenFade", "Fade player screen." );
+		ScriptRegisterFunctionNamed( pVM, Script_EntFire, "EntFire", "Fire an entity I/O event." );
+		ScriptRegisterFunctionNamed( pVM, Script_EntFire, "DoEntFire", "Fire an entity I/O event." );
+		ScriptRegisterFunctionNamed( pVM, Script_EntFireByHandle, "EntFireByHandle", "Fire an entity I/O event on a handle." );
+		ScriptRegisterFunctionNamed( pVM, Script_PrecacheModel, "PrecacheModel", "Precache a model." );
+		ScriptRegisterFunctionNamed( pVM, Script_PrecacheSoundScript, "PrecacheSoundScript", "Precache a soundscript." );
+		ScriptRegisterFunctionNamed( pVM, Script_ScreenFade, "ScreenFade", "Fade player screen." );
 #ifdef HL2_DLL
-		ScriptRegisterFunctionNamed( g_pScriptVM, Script_MegaPhyscannonActive, "MegaPhyscannonActive", "Returns true if super gravity gun is active." );
-		ScriptRegisterFunctionNamed( g_pScriptVM, Script_GetPlayerHeldEntity, "GetPlayerHeldEntity", "Gets the entity currently held by the player." );
-		ScriptRegisterFunctionNamed( g_pScriptVM, Script_Pickup_ForcePlayerToDropThisObject, "Pickup_ForcePlayerToDropThisObject", "Forces the player to drop a held object." );
+		ScriptRegisterFunctionNamed( pVM, Script_MegaPhyscannonActive, "MegaPhyscannonActive", "Returns true if super gravity gun is active." );
+		ScriptRegisterFunctionNamed( pVM, Script_GetPlayerHeldEntity, "GetPlayerHeldEntity", "Gets the entity currently held by the player." );
+		ScriptRegisterFunctionNamed( pVM, Script_Pickup_ForcePlayerToDropThisObject, "Pickup_ForcePlayerToDropThisObject", "Forces the player to drop a held object." );
 #endif
 #endif
+	}
+
+	void StartAngelScriptVM()
+	{
+		if ( g_pAngelScriptVM || !scriptmanager )
+			return;
+
+		g_pAngelScriptVM = scriptmanager->CreateVM( SL_ANGELSCRIPT );
+		if ( !g_pAngelScriptVM )
+			return;
+
+		g_ScriptEntityTable.Start();
+		RegisterAllBindingsOnVM( g_pAngelScriptVM, false );
+	}
+
+	void StartVM()
+	{
+		if ( !s_pSquirrelVM && scriptmanager )
+		{
+			s_pSquirrelVM = scriptmanager->CreateVM( SL_SQUIRREL );
+			g_pScriptVM = s_pSquirrelVM;
+			if ( s_pSquirrelVM )
+			{
+				g_nVScriptVMGeneration++;
+				g_ScriptEntityTable.Start();
+				RegisterAllBindingsOnVM( s_pSquirrelVM, true );
+			}
+		}
+
+		// Start optional side-by-side AngelScript VM (non-fatal if module absent)
+		StartAngelScriptVM();
 	}
 
 	void StopVM()
 	{
 		ShutdownMapbaseVScriptSingletons();
 		g_ScriptEntityTable.Shutdown();
-		if ( g_pScriptVM && scriptmanager )
+		if ( g_pAngelScriptVM && scriptmanager )
 		{
-			scriptmanager->DestroyVM( g_pScriptVM );
-			g_pScriptVM = NULL;
+			scriptmanager->DestroyVM( g_pAngelScriptVM );
+			g_pAngelScriptVM = NULL;
 		}
+		if ( s_pSquirrelVM && scriptmanager )
+		{
+			scriptmanager->DestroyVM( s_pSquirrelVM );
+			s_pSquirrelVM = NULL;
+		}
+		g_pScriptVM = NULL;
 		g_nVScriptVMGeneration++;
 	}
 
@@ -1447,10 +1628,16 @@ public:
 
 	virtual void FrameUpdatePostEntityThink()
 	{
-		if ( g_pScriptVM )
+		if ( s_pSquirrelVM )
 		{
+			CScopedActiveVM activeSq( s_pSquirrelVM );
 			g_ScriptEntityTable.RunThinkFunctions();
-			g_pScriptVM->Frame( gpGlobals->frametime );
+			s_pSquirrelVM->Frame( gpGlobals->frametime );
+		}
+		if ( g_pAngelScriptVM )
+		{
+			CScopedActiveVM activeAS( g_pAngelScriptVM );
+			g_pAngelScriptVM->Frame( gpGlobals->frametime );
 		}
 	}
 
@@ -1464,8 +1651,14 @@ static CVScriptRuntimeSystem g_VScriptRuntimeSystem;
 
 void VScript_EnsureVMStarted()
 {
-	if ( !g_pScriptVM )
+	if ( !s_pSquirrelVM )
 		g_VScriptRuntimeSystem.StartVM();
+}
+
+void VScript_EnsureAngelScriptVMStarted()
+{
+	if ( !g_pAngelScriptVM )
+		g_VScriptRuntimeSystem.StartAngelScriptVM();
 }
 
 //-----------------------------------------------------------------------------
@@ -1581,17 +1774,65 @@ CON_COMMAND_F( script_debug, "Connect the server VScript debugger (sqdbg)", FCVA
 
 CON_COMMAND_F( script_dump_all, "Dump all server VScript VM state", FCVAR_CHEAT )
 {
-	if ( g_pScriptVM )
-		g_pScriptVM->DumpState();
+	if ( s_pSquirrelVM )
+		s_pSquirrelVM->DumpState();
+	if ( g_pAngelScriptVM )
+		g_pAngelScriptVM->DumpState();
+}
+
+CON_COMMAND_F( script_as, "Run AngelScript code on the side-by-side server AngelScript VM", FCVAR_CHEAT )
+{
+	VScript_EnsureAngelScriptVMStarted();
+	if ( !g_pAngelScriptVM )
+	{
+		Warning( "VScript(AngelScript): Server VM not available (check bin/vscript_angelscript).\n" );
+		return;
+	}
+	if ( args.ArgC() < 2 )
+	{
+		Msg( "Usage: script_as <code>\n" );
+		return;
+	}
+	CScopedActiveVM activeScope( g_pAngelScriptVM );
+	g_pAngelScriptVM->Run( args.ArgS() );
+}
+
+CON_COMMAND_F( script_as_execute, "Run an AngelScript (.as) file from scripts/vscripts/ on the server VM", FCVAR_CHEAT )
+{
+	VScript_EnsureAngelScriptVMStarted();
+	if ( !g_pAngelScriptVM )
+	{
+		Warning( "VScript(AngelScript): Server VM not available (check bin/vscript_angelscript).\n" );
+		return;
+	}
+	if ( args.ArgC() < 2 )
+	{
+		Msg( "Usage: script_as_execute <filename.as>\n" );
+		return;
+	}
+	VScriptRunAngelScript( args[1], NULL, true );
+}
+
+CON_COMMAND_F( script_as_dump_api, "Dump server AngelScript API definitions to as.predefined for VS Code LSP", FCVAR_CHEAT )
+{
+	const char *pszOut = ( args.ArgC() >= 2 ) ? args[1] : NULL;
+	VScriptDumpAngelScriptAPI( pszOut );
+}
+
+CON_COMMAND_F( script_as_dump_all, "Dump server AngelScript VM summary state", FCVAR_CHEAT )
+{
+	VScript_EnsureAngelScriptVMStarted();
+	if ( g_pAngelScriptVM )
+		g_pAngelScriptVM->DumpState();
 }
 
 #else // CLIENT_DLL
 
 CON_COMMAND_F( script_client, "Run the text as a Squirrel VScript on the client", FCVAR_CHEAT )
 {
-	if ( !g_pScriptVM )
+	if ( !s_pSquirrelVM )
 		g_VScriptRuntimeSystem.StartVM();
-	if ( !g_pScriptVM )
+	if ( !s_pSquirrelVM )
 	{
 		Warning( "VScript: Client VM not available.\n" );
 		return;
@@ -1601,14 +1842,15 @@ CON_COMMAND_F( script_client, "Run the text as a Squirrel VScript on the client"
 		Msg( "Usage: script_client <code>\n" );
 		return;
 	}
-	g_pScriptVM->Run( args.ArgS() );
+	CScopedActiveVM activeScope( s_pSquirrelVM );
+	s_pSquirrelVM->Run( args.ArgS() );
 }
 
 CON_COMMAND_F( script_execute_client, "Run a client Squirrel VScript file from scripts/vscripts/", FCVAR_CHEAT )
 {
-	if ( !g_pScriptVM )
+	if ( !s_pSquirrelVM )
 		g_VScriptRuntimeSystem.StartVM();
-	if ( !g_pScriptVM )
+	if ( !s_pSquirrelVM )
 	{
 		Warning( "VScript: Client VM not available.\n" );
 		return;
@@ -1623,14 +1865,60 @@ CON_COMMAND_F( script_execute_client, "Run a client Squirrel VScript file from s
 
 CON_COMMAND_F( script_debug_client, "Connect the client VScript debugger (sqdbg)", FCVAR_CHEAT )
 {
-	if ( !g_pScriptVM )
+	if ( !s_pSquirrelVM )
 		g_VScriptRuntimeSystem.StartVM();
-	if ( g_pScriptVM )
+	if ( s_pSquirrelVM )
 	{
-		if ( g_pScriptVM->ConnectDebugger() )
+		if ( s_pSquirrelVM->ConnectDebugger() )
 			Msg( "VScript: Client debugger connected.\n" );
 		else
 			Warning( "VScript: Failed to connect client debugger.\n" );
 	}
+}
+
+CON_COMMAND_F( script_as_client, "Run AngelScript code on the side-by-side client AngelScript VM", FCVAR_CHEAT )
+{
+	VScript_EnsureAngelScriptVMStarted();
+	if ( !g_pAngelScriptVM )
+	{
+		Warning( "VScript(AngelScript): Client VM not available (check bin/vscript_angelscript).\n" );
+		return;
+	}
+	if ( args.ArgC() < 2 )
+	{
+		Msg( "Usage: script_as_client <code>\n" );
+		return;
+	}
+	CScopedActiveVM activeScope( g_pAngelScriptVM );
+	g_pAngelScriptVM->Run( args.ArgS() );
+}
+
+CON_COMMAND_F( script_as_execute_client, "Run an AngelScript (.as) file from scripts/vscripts/ on the client VM", FCVAR_CHEAT )
+{
+	VScript_EnsureAngelScriptVMStarted();
+	if ( !g_pAngelScriptVM )
+	{
+		Warning( "VScript(AngelScript): Client VM not available (check bin/vscript_angelscript).\n" );
+		return;
+	}
+	if ( args.ArgC() < 2 )
+	{
+		Msg( "Usage: script_as_execute_client <filename.as>\n" );
+		return;
+	}
+	VScriptRunAngelScript( args[1], NULL, true );
+}
+
+CON_COMMAND_F( script_as_dump_api_client, "Dump client AngelScript API definitions to as_client.predefined for VS Code LSP", FCVAR_CHEAT )
+{
+	const char *pszOut = ( args.ArgC() >= 2 ) ? args[1] : NULL;
+	VScriptDumpAngelScriptAPI( pszOut );
+}
+
+CON_COMMAND_F( script_as_dump_all_client, "Dump client AngelScript VM summary state", FCVAR_CHEAT )
+{
+	VScript_EnsureAngelScriptVMStarted();
+	if ( g_pAngelScriptVM )
+		g_pAngelScriptVM->DumpState();
 }
 #endif

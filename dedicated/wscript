@@ -62,7 +62,7 @@ def build(bld):
 
 	defines = []
 
-	libs = ['tier0','vpklib','tier1','tier2','tier3','vstdlib','steam_api','appframework','mathlib', 'EDIT']
+	libs = ['appframework','vpklib','tier3','tier2','tier1','mathlib','tier0','vstdlib','steam_api','EDIT']
 
 	if bld.env.DEST_OS == 'win32':
 		libs += ['vgui_controls', 'USER32', 'SHELL32']

@@ -21,6 +21,7 @@ class variant_t;
 
 extern IScriptManager *scriptmanager;
 extern IScriptVM *g_pScriptVM;
+extern IScriptVM *g_pAngelScriptVM;
 
 // Entity <-> HSCRIPT conversion (EHANDLE-backed, dangling-pointer safe, native x64)
 HSCRIPT VScript_ToHScript( CBaseEntity *pEnt );
@@ -31,8 +32,11 @@ inline CBaseEntity *ToEnt( HSCRIPT hEnt ) { return VScript_ToEnt( hEnt ); }
 
 // Ensure VM is active and run scripts from scripts/vscripts/
 void VScript_EnsureVMStarted();
+void VScript_EnsureAngelScriptVMStarted();
 unsigned int VScript_GetVMGeneration();
 bool VScriptRunScript( const char *pszScriptName, HSCRIPT hScope = NULL, bool bWarnMissing = true );
+bool VScriptRunAngelScript( const char *pszScriptName, HSCRIPT hScope = NULL, bool bWarnMissing = true );
+bool VScriptDumpAngelScriptAPI( const char *pszFilePath = NULL );
 
 // Universal entity VScript scope & I/O API (zero CBaseEntity ABI changes)
 HSCRIPT VScript_GetEntityScope( CBaseEntity *pEnt );

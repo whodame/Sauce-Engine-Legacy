@@ -93,6 +93,7 @@ projects={
 		'vphysics',
 		'vpklib',
 		'vscript',
+		'vscript_angelscript',
 		'vstdlib',
 		'vtf',
 		'utils/jpeglib',
@@ -151,6 +152,7 @@ projects={
 		'vphysics',
 		'vpklib',
 		'vscript',
+		'vscript_angelscript',
 		'vstdlib',
 		'vtf',
 		'utils/jpeglib',
@@ -523,6 +525,17 @@ def check_deps(conf):
 
 		# conf.multicheck(*a, run_all_tests = True, mandatory = True)
 
+def enable_elf_static_lib_groups(env):
+	if env.DEST_OS in ['linux', 'android', 'freebsd', 'openbsd', 'netbsd', 'dragonflybsd', 'haiku']:
+		if env.STLIB_MARKER == '-Wl,-Bstatic':
+			env.STLIB_MARKER = '-Wl,-Bstatic,--start-group'
+		elif env.STLIB_MARKER == ['-Wl,-Bstatic']:
+			env.STLIB_MARKER = ['-Wl,-Bstatic,--start-group']
+		if env.SHLIB_MARKER == '-Wl,-Bdynamic':
+			env.SHLIB_MARKER = '-Wl,--end-group,-Bdynamic'
+		elif env.SHLIB_MARKER == ['-Wl,-Bdynamic']:
+			env.SHLIB_MARKER = ['-Wl,--end-group,-Bdynamic']
+
 def configure(conf):
 	conf.load('fwgslib reconfigure compiler_optimizations')
 
@@ -544,6 +557,10 @@ def configure(conf):
 		conf.load('masm')
 	elif conf.env.DEST_OS == 'darwin':
 		conf.load('mm_hook')
+	if conf.env.DEST_OS != 'win32' and conf.env.DEST_CPU in ['arm', 'thumb', 'arm64', 'aarch64', 'riscv']:
+		conf.load('gas')
+
+	enable_elf_static_lib_groups(conf.env)
 
 	conf.env.BIT32_MANDATORY = conf.options.TARGET32
 	if conf.env.BIT32_MANDATORY:
@@ -792,6 +809,16 @@ def configure(conf):
 		conf.add_subproject(projects['game'])
 
 def build(bld):
+	if 'vscript_angelscript' not in bld.all_envs:
+		as_env = bld.env.derive()
+		as_env.ENVNAME = 'vscript_angelscript'
+		as_env.SUBPROJECT_PATH = ['vscript_angelscript']
+		bld.all_envs['vscript_angelscript'] = as_env
+
+	enable_elf_static_lib_groups(bld.env)
+	for sub_env in bld.all_envs.values():
+		enable_elf_static_lib_groups(sub_env)
+
 	if not os.environ.get('CCACHE_DIR'):
 		os.environ["CCACHE_DIR"] = os.path.abspath('.ccache/'+bld.env.COMPILER_CC+'/'+bld.env.DEST_OS+'/'+bld.env.DEST_CPU)
 

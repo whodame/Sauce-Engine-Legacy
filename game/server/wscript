@@ -61,7 +61,7 @@ def build(bld):
 		'../../public'
 	]
 
-	base_libs = ['tier0','particles','dmxloader','tier1','tier2','tier3','mathlib','vstdlib','choreoobjects','vscript','steam_api']
+	base_libs = ['particles','dmxloader','choreoobjects','vscript','tier3','tier2','tier1','mathlib','tier0','vstdlib','steam_api']
 	if bld.env.DEST_OS == 'win32':
 		base_libs += ['USER32', 'WS2_32']
 
